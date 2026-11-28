@@ -24,7 +24,7 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
 - Space plays, or plays the selection. Delete cuts the selection, C crops to
   it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
 - Export writes new WAVs next to the take, never changing it: one file, a file
-  per part, and/or a file per input. Cuts get a 4 ms fade each side so they
+  per part, and/or a file per input, as 32-bit float unless you pick otherwise. Cuts get a 4 ms fade each side so they
   don't click.
 
 A take is loaded whole into memory to edit, which is fine for songs; an

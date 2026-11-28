@@ -118,8 +118,9 @@ export function createEditor({ api, getOutputId, onClose }) {
     selection = null;
     rendered = null;
 
-    const bitDepth = decoded[0].wav.isFloat ? 32 : decoded[0].wav.bitDepth;
-    els.bits.value = String(BIT_DEPTHS.some((b) => b.value === bitDepth) ? bitDepth : 24);
+    // Export at the highest quality there is: 32-bit float keeps every bit the
+    // interface captured, and nothing the edit does can clip it.
+    els.bits.value = "32";
     els.title.textContent = base;
     els.info.textContent = `${lanes.length === 1 ? "mono" : `${lanes.length} inputs`} · ${(rate / 1000).toLocaleString()} kHz`;
     els.name.value = `${base} edit`;
