@@ -1,0 +1,44 @@
+{
+  "name": "scarlett-recorder",
+  "productName": "Recorder",
+  "version": "1.0.0",
+  "description": "Record the two inputs of a Focusrite Scarlett 2i2 (or any audio interface) to WAV files.",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.icodeforbananas.recorder",
+    "productName": "Recorder",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Recorder"
+    },
+    "portable": {
+      "artifactName": "Recorder-portable-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}
