@@ -7,12 +7,19 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <main>
+    <main id="recorder-view">
       <section class="panel">
-        <h2>Input</h2>
-        <div class="row">
-          <select id="device" aria-label="Audio input"></select>
-          <span id="device-info" class="muted"></span>
+        <h2>Devices</h2>
+        <div class="device-grid">
+          <label for="device" class="muted">Record from</label>
+          <div class="row">
+            <select id="device" aria-label="Record from"></select>
+            <span id="device-info" class="muted"></span>
+          </div>
+          <label for="output" class="muted">Play back on</label>
+          <div class="row">
+            <select id="output" aria-label="Play back on"></select>
+          </div>
         </div>
         <p id="error" class="callout error" hidden></p>
         <p id="mono-warning" class="callout warn" hidden>
@@ -72,6 +79,67 @@
         <h2>Takes <span id="take-count" class="muted"></span></h2>
         <p id="no-takes" class="muted small">Nothing recorded in this folder yet.</p>
         <ul id="takes"></ul>
+      </section>
+    </main>
+
+    <main id="editor-view" class="editor" hidden>
+      <div class="editor-head">
+        <button id="ed-back" type="button" class="secondary">← Recorder</button>
+        <h1 id="ed-title"></h1>
+        <span id="ed-info" class="muted"></span>
+      </div>
+
+      <div class="toolbar" role="toolbar" aria-label="Editing">
+        <button id="ed-play" type="button" class="primary" title="Space">Play</button>
+        <span class="sep"></span>
+        <button id="ed-cut" type="button" class="secondary" title="Delete: remove the selection">Cut</button>
+        <button id="ed-crop" type="button" class="secondary" title="C: keep only the selection">Crop</button>
+        <button id="ed-split" type="button" class="secondary" title="S: start a new part at the playhead">Split</button>
+        <span class="sep"></span>
+        <button id="ed-undo" type="button" class="secondary" title="Ctrl+Z">Undo</button>
+        <button id="ed-redo" type="button" class="secondary" title="Ctrl+Y">Redo</button>
+        <span class="grow"></span>
+        <button id="ed-zoom-out" type="button" class="secondary" title="−" aria-label="Zoom out">−</button>
+        <button id="ed-fit" type="button" class="secondary" title="Show the whole take">Fit</button>
+        <button id="ed-zoom-in" type="button" class="secondary" title="+" aria-label="Zoom in">+</button>
+      </div>
+
+      <div class="timeline">
+        <div id="ed-scroller" class="scroller">
+          <div id="ed-spacer" class="spacer"></div>
+          <div id="ed-stage" class="stage">
+            <canvas id="ed-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="ed-status">
+        <span>Playhead <b id="ed-pos">0:00.000</b></span>
+        <span>Selection <b id="ed-sel">none</b></span>
+        <span>Length <b id="ed-len">0:00.000</b></span>
+        <span id="ed-parts"></span>
+      </div>
+      <p class="muted small">
+        Click to place the playhead, drag to select, Shift+click to extend. Scroll to move along, Ctrl+scroll to zoom.
+        Space plays (the selection, if there is one). Delete cuts, C crops, S splits at the playhead into parts.
+      </p>
+
+      <section class="panel">
+        <h2>Export</h2>
+        <div class="options">
+          <label class="field">
+            <span class="muted">Name</span>
+            <input id="ed-name" type="text" spellcheck="false" />
+          </label>
+          <label class="check" id="ed-sep-wrap"><input id="ed-separate" type="checkbox" /> Separate file for each input</label>
+          <label class="check" id="ed-parts-wrap"><input id="ed-each-part" type="checkbox" checked /> Each part as its own file</label>
+          <label class="field">
+            <span class="muted">Format</span>
+            <select id="ed-bits"></select>
+          </label>
+          <button id="ed-export" type="button" class="primary">Export WAV</button>
+        </div>
+        <p id="ed-result" class="small" hidden></p>
       </section>
     </main>
     <script type="module" src="app.js"></script>

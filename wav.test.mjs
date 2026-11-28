@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeFrames, formatDuration, headerSize, meterPosition, readWavInfo, safeFileName, timestamp, toDbfs, wavHeader } from "./renderer/wav.js";
+import { decodeWav, encodeFrames, formatDuration, headerSize, meterPosition, readWavInfo, safeFileName, timestamp, toDbfs, wavHeader } from "./renderer/wav.js";
 
 const ascii = (b, o, n) => String.fromCharCode(...b.slice(o, o + n));
 
@@ -77,6 +77,34 @@ describe("readWavInfo", () => {
 
   it("rejects what isn't a WAV", () => {
     expect(readWavInfo(new Uint8Array(100))).toBeNull();
+  });
+});
+
+describe("decodeWav", () => {
+  it("round-trips 16, 24 and float", () => {
+    const l = new Float32Array([0, 0.5, -0.5, 0.999]);
+    const r = new Float32Array([-1, 0.25, 0, 0.125]);
+    for (const [bits, tol] of [
+      [16, 2 / 32767],
+      [24, 2 / 8388607],
+      [32, 0],
+    ]) {
+      const out = decodeWav(file([l, r], 48000, bits));
+      expect(out.sampleRate).toBe(48000);
+      expect(out.bitDepth).toBe(bits);
+      expect(out.channels).toHaveLength(2);
+      out.channels.forEach((ch, c) => ch.forEach((v, i) => expect(Math.abs(v - [l, r][c][i])).toBeLessThanOrEqual(tol + 1e-9)));
+    }
+  });
+
+  it("reads what's there of a take cut short", () => {
+    const whole = file([new Float32Array(100).fill(0.5)], 44100, 16);
+    const out = decodeWav(whole.slice(0, 44 + 50 * 2 + 1));
+    expect(out.channels[0].length).toBe(50);
+  });
+
+  it("rejects what isn't a WAV", () => {
+    expect(() => decodeWav(new Uint8Array(64))).toThrow();
   });
 });
 

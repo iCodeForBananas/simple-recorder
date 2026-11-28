@@ -7,6 +7,7 @@
 // the main process, so a take of any length costs no memory.
 
 import { BIT_DEPTHS, encodeFrames, formatDuration, meterPosition, readWavInfo, safeFileName, timestamp, wavHeader } from "./wav.js";
+import { createEditor } from "./editor.js";
 
 const api = window.recorder;
 const SETTINGS_KEY = "recorder-settings";
@@ -17,6 +18,8 @@ const TICKS = [-48, -36, -24, -12, -6, -3, 0];
 const $ = (sel) => document.querySelector(sel);
 const els = {
   device: $("#device"),
+  output: $("#output"),
+  recorderView: $("#recorder-view"),
   deviceInfo: $("#device-info"),
   error: $("#error"),
   monoWarning: $("#mono-warning"),
@@ -45,6 +48,8 @@ const settings = {
   armed: [true, true],
   folder: undefined,
   name: "Recording",
+  // "" is the system default output, wherever Windows sends sound.
+  outputId: "",
   ...(() => {
     try {
       return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
@@ -61,6 +66,7 @@ let graph = null; // { ctx, stream, node }
 let channelsIn = 0;
 let recording = null; // { files: [{ id, channels: [0] | [1] | [0, 1], numChannels }], frames, rate, bits }
 let stopping = false;
+let lastTakes = [];
 const levels = [0, 0];
 const clipped = [false, false];
 
@@ -128,6 +134,7 @@ registerProcessor("capture", Capture);
 
 async function listDevices() {
   const all = await navigator.mediaDevices.enumerateDevices();
+  listOutputs(all);
   const inputs = all.filter((d) => d.kind === "audioinput" && d.deviceId !== "communications");
   els.device.replaceChildren(
     ...inputs.map((d, i) => {
@@ -144,6 +151,34 @@ async function listDevices() {
 function findFocusrite(inputs) {
   const all = inputs.filter((d) => /scarlett|focusrite/i.test(d.label));
   return all.find((d) => d.deviceId !== "default") ?? all[0];
+}
+
+/**
+ * Playback goes to the system default unless you pick something else, so
+ * recording from the Scarlett never means switching Windows' output back.
+ */
+function listOutputs(all) {
+  const outputs = all.filter((d) => d.kind === "audiooutput" && d.deviceId !== "default" && d.deviceId !== "communications");
+  const def = all.find((d) => d.kind === "audiooutput" && d.deviceId === "default");
+  const first = document.createElement("option");
+  first.value = "";
+  first.textContent = def?.label ? `System default (${def.label.replace(/^Default - /, "")})` : "System default";
+  els.output.replaceChildren(
+    first,
+    ...outputs.map((d, i) => {
+      const o = document.createElement("option");
+      o.value = d.deviceId;
+      o.textContent = d.label || `Output ${i + 1}`;
+      return o;
+    }),
+  );
+  // A saved output that's been unplugged falls back to the default.
+  els.output.value = outputs.some((d) => d.deviceId === settings.outputId) ? settings.outputId : "";
+}
+
+function applyOutput(audio) {
+  const id = els.output.value;
+  if (audio.sinkId !== id) audio.setSinkId(id).catch(() => {});
 }
 
 function capture(deviceId) {
@@ -420,7 +455,9 @@ function render() {
 // ---------- Takes ----------
 
 async function refreshTakes() {
+  if (editor.isOpen()) return;
   const list = await api.listTakes(settings.folder);
+  lastTakes = list;
   els.noTakes.hidden = list.length > 0;
   els.takeCount.textContent = list.length ? `(${list.length})` : "";
   els.takes.replaceChildren(...list.map(takeItem));
@@ -466,6 +503,13 @@ function takeItem(t) {
   show.textContent = "Show in folder";
   show.addEventListener("click", () => api.showTake(t.path));
 
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "primary";
+  edit.textContent = "Edit";
+  edit.disabled = t.recording || Boolean(recording);
+  edit.addEventListener("click", () => void openInEditor(t));
+
   const del = document.createElement("button");
   del.type = "button";
   del.className = "danger";
@@ -491,15 +535,49 @@ function takeItem(t) {
   parts.push(new Date(t.modified).toLocaleString());
   meta.textContent = parts.join(" · ");
 
-  li.append(name, show, del, meta);
+  li.append(name, edit, show, del, meta);
   if (!t.recording) {
     const audio = document.createElement("audio");
     audio.controls = true;
     audio.preload = "metadata";
     audio.src = `${t.url}?v=${t.modified}`;
+    applyOutput(audio);
     li.append(audio);
   }
   return li;
+}
+
+// ---------- Editor ----------
+
+const editor = createEditor({
+  api,
+  getOutputId: () => els.output.value,
+  onClose: () => {
+    els.recorderView.hidden = false;
+    void refreshTakes();
+  },
+});
+
+/** A take recorded as separate files opens with its other input alongside. */
+async function openInEditor(t) {
+  const m = t.name.match(/^(.*) - Input (\d+)\.wav$/i);
+  const files = m
+    ? lastTakes
+        .filter((o) => o.name.toLowerCase().startsWith(`${m[1]} - input `.toLowerCase()) && /^.* - Input \d+\.wav$/i.test(o.name) && !o.recording)
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : [t];
+  document.querySelectorAll("#takes audio").forEach((a) => a.pause());
+  showError("");
+  try {
+    els.recorderView.hidden = true;
+    await editor.open(
+      files.map((f) => ({ path: f.path, name: f.name })),
+      settings.folder,
+    );
+  } catch (err) {
+    els.recorderView.hidden = false;
+    showError(`Couldn't open ${t.name}: ${err?.message ?? err}`);
+  }
 }
 
 // ---------- Wiring ----------
@@ -530,6 +608,12 @@ els.split.addEventListener("change", () => {
   render();
 });
 els.device.addEventListener("change", () => void openDevice(els.device.value));
+els.output.addEventListener("change", () => {
+  settings.outputId = els.output.value;
+  save();
+  document.querySelectorAll("#takes audio").forEach(applyOutput);
+  editor.outputChanged();
+});
 els.rows.forEach((row, ch) => {
   row.querySelector(".arm").addEventListener("click", () => {
     settings.armed[ch] = !settings.armed[ch];
@@ -554,7 +638,7 @@ els.openFolder.addEventListener("click", () => api.openFolder(settings.folder));
 
 // Space starts and stops, unless you're typing or in a list.
 window.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || e.repeat) return;
+  if (e.code !== "Space" || e.repeat || editor.isOpen()) return;
   const t = e.target;
   if (t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "AUDIO"].includes(t.tagName))) {
     if (!(t instanceof HTMLInputElement && t.type === "checkbox")) return;

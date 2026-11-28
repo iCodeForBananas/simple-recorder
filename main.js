@@ -158,6 +158,16 @@ app.whenReady().then(() => {
     return target;
   });
 
+  // The editor reads a whole take, and writes what it exports next to it.
+  ipcMain.handle("file:read", (_e, filePath) => fs.readFileSync(filePath));
+
+  ipcMain.handle("file:write", (_e, folder, base, bytes) => {
+    fs.mkdirSync(folder, { recursive: true });
+    const target = uniquePath(folder, base);
+    fs.writeFileSync(target, bytes, { flag: "wx" });
+    return target;
+  });
+
   // To the Recycle Bin, so a delete can be undone from there.
   ipcMain.handle("takes:trash", (_e, filePath) => shell.trashItem(filePath));
 

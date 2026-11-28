@@ -119,6 +119,63 @@ export function readWavInfo(bytes) {
   return null;
 }
 
+/**
+ * Read a whole WAV into float channels: PCM 16/24/32-bit and 32-bit float,
+ * plain or WAVE_FORMAT_EXTENSIBLE. A data chunk longer than the file (a take
+ * cut short by a crash) is read up to what's there.
+ */
+export function decodeWav(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+  if (bytes.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("Not a WAV file");
+  let p = 12;
+  let fmt = null;
+  while (p + 8 <= bytes.length) {
+    const id = tag(p);
+    const size = view.getUint32(p + 4, true);
+    const body = p + 8;
+    if (id === "fmt ") {
+      let format = view.getUint16(body, true);
+      if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);
+      fmt = {
+        format,
+        numChannels: view.getUint16(body + 2, true),
+        sampleRate: view.getUint32(body + 4, true),
+        bitDepth: view.getUint16(body + 14, true),
+      };
+    } else if (id === "data") {
+      if (!fmt) throw new Error("WAV has no format chunk");
+      const { format, numChannels, bitDepth } = fmt;
+      const isFloat = format === 3;
+      if (!(format === 1 || isFloat) || (isFloat && bitDepth !== 32) || ![16, 24, 32].includes(bitDepth)) {
+        throw new Error(`Unsupported WAV format (${isFloat ? "float" : "PCM"} ${bitDepth}-bit)`);
+      }
+      const bps = bitDepth / 8;
+      const available = Math.min(size, bytes.length - body);
+      const frames = Math.floor(available / (bps * numChannels));
+      const channels = Array.from({ length: numChannels }, () => new Float32Array(frames));
+      let o = body;
+      for (let i = 0; i < frames; i++) {
+        for (let c = 0; c < numChannels; c++) {
+          let v;
+          if (isFloat) v = view.getFloat32(o, true);
+          else if (bitDepth === 16) v = view.getInt16(o, true) / 32768;
+          else if (bitDepth === 24) {
+            let x = bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16);
+            if (x & 0x800000) x -= 0x1000000;
+            v = x / 8388608;
+          } else v = view.getInt32(o, true) / 2147483648;
+          channels[c][i] = v;
+          o += bps;
+        }
+      }
+      return { sampleRate: fmt.sampleRate, bitDepth, isFloat, channels };
+    }
+    p = body + size + (size % 2);
+  }
+  throw new Error("WAV has no audio data");
+}
+
 /** Linear peak to dBFS, floored so silence isn't -Infinity. */
 export function toDbfs(peak, floor = -60) {
   if (peak <= 0) return floor;

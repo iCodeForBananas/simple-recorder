@@ -1,0 +1,226 @@
+/**
+ * The editor's model: a take is never changed in place. An edit is a list of
+ * clips, each a range of the original recording, played one after another:
+ *
+ *   [{ start, end, breakBefore }]   // source frames, end exclusive
+ *
+ * Cutting removes a range of that timeline, cropping keeps one, and splitting
+ * marks a break (breakBefore) where the take divides into parts that export
+ * as separate files. Every operation returns a new list, so undo is a stack.
+ *
+ * Pure functions; covered by edit.test.mjs.
+ */
+
+/** The untouched take. */
+export function wholeClip(frames) {
+  return frames > 0 ? [{ start: 0, end: frames, breakBefore: false }] : [];
+}
+
+export function timelineLength(clips) {
+  let n = 0;
+  for (const c of clips) n += c.end - c.start;
+  return n;
+}
+
+/** The clips covering timeline [a, b). A clip cut at its front loses its break. */
+function slice(clips, a, b) {
+  const out = [];
+  let pos = 0;
+  for (const c of clips) {
+    const len = c.end - c.start;
+    const from = Math.max(a, pos);
+    const to = Math.min(b, pos + len);
+    if (to > from) {
+      out.push({ start: c.start + (from - pos), end: c.start + (to - pos), breakBefore: from === pos ? c.breakBefore : false });
+    }
+    pos += len;
+  }
+  return out;
+}
+
+/** Timeline positions where a part begins (not counting 0). */
+export function breakPositions(clips) {
+  const out = [];
+  let pos = 0;
+  for (const c of clips) {
+    if (c.breakBefore && pos > 0) out.push(pos);
+    pos += c.end - c.start;
+  }
+  return out;
+}
+
+/** Drop empty clips, join neighbours that are really one range, and never start with a break. */
+function normalize(clips) {
+  const out = [];
+  for (const c of clips) {
+    if (c.end <= c.start) continue;
+    const prev = out[out.length - 1];
+    if (prev && !c.breakBefore && prev.end === c.start) prev.end = c.end;
+    else out.push({ ...c });
+  }
+  if (out.length) out[0].breakBefore = false;
+  return out;
+}
+
+function clampRange(clips, a, b) {
+  const total = timelineLength(clips);
+  const lo = Math.max(0, Math.min(a, b, total));
+  const hi = Math.min(total, Math.max(a, b, 0));
+  return [Math.round(lo), Math.round(hi)];
+}
+
+/** Remove timeline [a, b). A part break inside the removed range survives at the cut. */
+export function cut(clips, a, b) {
+  const [lo, hi] = clampRange(clips, a, b);
+  if (hi <= lo) return clips;
+  const total = timelineLength(clips);
+  const left = slice(clips, 0, lo);
+  const right = slice(clips, hi, total);
+  const removedBreak = breakPositions(clips).some((p) => p > lo && p < hi);
+  if (right.length && removedBreak && lo > 0) right[0].breakBefore = true;
+  return normalize([...left, ...right]);
+}
+
+/** Keep only timeline [a, b). */
+export function crop(clips, a, b) {
+  const [lo, hi] = clampRange(clips, a, b);
+  if (hi <= lo) return clips;
+  return normalize(slice(clips, lo, hi));
+}
+
+/** Start a new part at timeline position t. */
+export function splitAt(clips, t) {
+  const total = timelineLength(clips);
+  const at = Math.round(t);
+  if (at <= 0 || at >= total) return clips;
+  const right = slice(clips, at, total);
+  right[0].breakBefore = true;
+  return normalize([...slice(clips, 0, at), ...right]);
+}
+
+/** Undo a split: remove the break at timeline position t, if there is one. */
+export function joinAt(clips, t) {
+  let pos = 0;
+  let changed = false;
+  const out = clips.map((c) => {
+    const hit = c.breakBefore && pos === t;
+    pos += c.end - c.start;
+    if (!hit) return c;
+    changed = true;
+    return { ...c, breakBefore: false };
+  });
+  return changed ? normalize(out) : clips;
+}
+
+/** The clips of each part, in order. */
+export function parts(clips) {
+  const out = [];
+  for (const c of clips) {
+    if (!out.length || c.breakBefore) out.push([]);
+    out[out.length - 1].push({ ...c, breakBefore: false });
+  }
+  return out;
+}
+
+/** Timeline positions where two clips meet that weren't next to each other in the take: the cut points. */
+export function joinPositions(clips) {
+  const out = [];
+  let pos = 0;
+  for (let i = 0; i < clips.length; i++) {
+    if (i > 0 && clips[i - 1].end !== clips[i].start) out.push(pos);
+    pos += clips[i].end - clips[i].start;
+  }
+  return out;
+}
+
+/**
+ * Play the clips out of the source channels into new buffers. Where a cut
+ * joins two places that weren't together, each side gets a short fade so the
+ * join doesn't click.
+ */
+export function render(channels, clips, fadeFrames = 0) {
+  const total = timelineLength(clips);
+  const joins = joinPositions(clips);
+  return channels.map((src) => {
+    const out = new Float32Array(total);
+    let pos = 0;
+    for (const c of clips) {
+      out.set(src.subarray(c.start, c.end), pos);
+      pos += c.end - c.start;
+    }
+    if (fadeFrames > 0) {
+      let prev = 0;
+      const lengths = clips.map((c) => c.end - c.start);
+      let k = 0;
+      for (const j of joins) {
+        // The clips either side of this join.
+        while (prev + lengths[k] < j) prev += lengths[k++];
+        const before = lengths[k];
+        const after = lengths[k + 1] ?? 0;
+        const n = Math.min(fadeFrames, Math.floor(before / 2), Math.floor(after / 2));
+        for (let i = 0; i < n; i++) {
+          const g = i / n;
+          out[j - 1 - i] *= g;
+          out[j + i] *= g;
+        }
+      }
+    }
+    return out;
+  });
+}
+
+/** Map a timeline position to a frame of the take, or -1 past the end. */
+export function sourceFrame(clips, t) {
+  let pos = 0;
+  for (const c of clips) {
+    const len = c.end - c.start;
+    if (t < pos + len) return c.start + (t - pos);
+    pos += len;
+  }
+  return -1;
+}
+
+/**
+ * Min and max of every `bucket` frames, so the waveform can be drawn zoomed
+ * out without touching every sample.
+ */
+export function buildPeaks(data, bucket) {
+  const n = Math.ceil(data.length / bucket);
+  const min = new Float32Array(n);
+  const max = new Float32Array(n);
+  for (let b = 0; b < n; b++) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    const end = Math.min(data.length, (b + 1) * bucket);
+    for (let i = b * bucket; i < end; i++) {
+      const v = data[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    min[b] = lo;
+    max[b] = hi;
+  }
+  return { bucket, min, max };
+}
+
+/** Min and max of source frames [s0, s1), from the peaks where the range is wide enough. */
+export function rangeMinMax(data, peaks, s0, s1) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  if (s1 - s0 >= peaks.bucket * 2) {
+    const b0 = Math.floor(s0 / peaks.bucket);
+    const b1 = Math.min(peaks.min.length, Math.ceil(s1 / peaks.bucket));
+    for (let b = b0; b < b1; b++) {
+      if (peaks.min[b] < lo) lo = peaks.min[b];
+      if (peaks.max[b] > hi) hi = peaks.max[b];
+    }
+  } else {
+    const end = Math.min(s1, data.length);
+    for (let i = Math.max(0, s0); i < end; i++) {
+      const v = data[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+  }
+  return [lo, hi];
+}

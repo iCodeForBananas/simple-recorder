@@ -14,4 +14,6 @@ contextBridge.exposeInMainWorld("recorder", {
   renameTake: (path, newBase) => ipcRenderer.invoke("takes:rename", path, newBase),
   trashTake: (path) => ipcRenderer.invoke("takes:trash", path),
   showTake: (path) => ipcRenderer.invoke("takes:show", path),
+  readFile: (path) => ipcRenderer.invoke("file:read", path),
+  writeFile: (folder, base, bytes) => ipcRenderer.invoke("file:write", folder, base, bytes),
 });

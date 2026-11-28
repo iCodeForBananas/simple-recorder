@@ -333,3 +333,121 @@ button.danger {
 button.danger:hover:not(:disabled) {
   background: rgb(255 90 90 / 0.22);
 }
+
+[hidden] {
+  display: none !important;
+}
+
+.device-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 14px;
+  align-items: center;
+}
+#output {
+  flex: 1;
+  min-width: 0;
+}
+
+button.primary {
+  background: var(--accent);
+  color: #111;
+  font-weight: 600;
+  padding: 6px 14px;
+}
+button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* Editor */
+.editor {
+  max-width: none;
+  height: 100vh;
+}
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.editor-head h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.toolbar button {
+  min-width: 40px;
+  height: 34px;
+}
+.toolbar .sep {
+  width: 1px;
+  height: 22px;
+  background: var(--line);
+  margin: 0 6px;
+}
+.toolbar .grow {
+  flex: 1;
+}
+.timeline {
+  flex: 1;
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--sunken);
+}
+.scroller {
+  position: relative;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.spacer {
+  height: 1px;
+}
+.stage {
+  position: sticky;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: calc(100% - 1px);
+  margin-top: -1px;
+}
+.stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: text;
+}
+.ed-status {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ed-status b {
+  color: var(--text);
+  font-weight: 500;
+}
+.editor .small {
+  margin: 0;
+}
+#ed-name {
+  width: 260px;
+}
+#ed-result.ok {
+  color: var(--green);
+}
+#ed-result.bad {
+  color: #ffb3b3;
+}
