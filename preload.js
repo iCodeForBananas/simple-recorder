@@ -16,4 +16,16 @@ contextBridge.exposeInMainWorld("recorder", {
   showTake: (path) => ipcRenderer.invoke("takes:show", path),
   readFile: (path) => ipcRenderer.invoke("file:read", path),
   writeFile: (folder, base, bytes) => ipcRenderer.invoke("file:write", folder, base, bytes),
+  asioList: () => ipcRenderer.invoke("asio:list"),
+  asioOpen: (opts) => ipcRenderer.invoke("asio:open", opts),
+  asioClose: () => ipcRenderer.invoke("asio:close"),
+  /** One listener at a time: replaces the last. */
+  onAsioBlock: (fn) => {
+    ipcRenderer.removeAllListeners("asio:block");
+    ipcRenderer.on("asio:block", (_e, l, r) => fn(l, r));
+  },
+  onAsioError: (fn) => {
+    ipcRenderer.removeAllListeners("asio:error");
+    ipcRenderer.on("asio:error", (_e, message) => fn(message));
+  },
 });

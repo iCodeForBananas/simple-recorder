@@ -15,7 +15,16 @@
     "files": [
       "main.js",
       "preload.js",
+      "portaudio.js",
+      "asio-worker.js",
+      "native/**",
       "renderer/**"
+    ],
+    "asarUnpack": [
+      "portaudio.js",
+      "asio-worker.js",
+      "native/**",
+      "node_modules/koffi/**"
     ],
     "directories": {
       "output": "dist"
@@ -40,5 +49,8 @@
   "devDependencies": {
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "koffi": "^3.3.8"
   }
 }

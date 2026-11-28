@@ -10,6 +10,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require("e
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { Worker } = require("node:worker_threads");
 
 /** Open take files, by id. */
 const open = new Map();
@@ -50,6 +51,114 @@ function createWindow() {
   });
 }
 
+// ---------- ASIO ----------
+//
+// Chromium can't open ASIO drivers, so ASIO input is read through PortAudio
+// on the audio thread (asio-worker.js) and passed to the window block by
+// block. The window meters and records those blocks just as it does its own.
+//
+// Nothing here calls PortAudio itself: an ASIO driver can block for seconds
+// (while it loads, or while the interface changes sample rate), and on this
+// thread that would freeze the whole app. This only sends the audio thread
+// commands, with time limits, so the window always stays responsive.
+
+const ASIO_FRAMES = 1024;
+const ASIO_TIMEOUT_MS = 15000;
+
+let engine = null; // { worker, stopFlag, pending: Map, streaming: boolean, closed: Promise | null, sender }
+let nextRequest = 1;
+
+function getEngine() {
+  if (engine) return engine;
+  const stopFlag = new SharedArrayBuffer(4);
+  // Packaged, the audio thread and its native pieces live outside app.asar (see asarUnpack).
+  const dir = __dirname.replace(/app\.asar(?!\.unpacked)/, "app.asar.unpacked");
+  const worker = new Worker(path.join(dir, "asio-worker.js"), { workerData: { stopFlag } });
+  const e = { worker, stopFlag, pending: new Map(), streaming: false, closed: null, markClosed: null, sender: null };
+  worker.on("message", (m) => {
+    if (m.id !== undefined) {
+      const p = e.pending.get(m.id);
+      e.pending.delete(m.id);
+      if (m.error) p?.reject(new Error(m.error));
+      else p?.resolve(m.result);
+    } else if (m.type === "block") {
+      if (e.sender && !e.sender.isDestroyed()) e.sender.send("asio:block", m.l, m.r);
+    } else if (m.type === "error") {
+      if (e.sender && !e.sender.isDestroyed()) e.sender.send("asio:error", m.message);
+    } else if (m.type === "closed") {
+      e.streaming = false;
+      e.markClosed?.();
+    }
+  });
+  const fail = (err) => {
+    for (const p of e.pending.values()) p.reject(err);
+    e.pending.clear();
+    e.streaming = false;
+    e.markClosed?.();
+    if (engine === e) engine = null;
+  };
+  worker.on("error", fail);
+  worker.on("exit", () => fail(new Error("The audio thread stopped.")));
+  engine = e;
+  return e;
+}
+
+/** Send the audio thread a command and wait for its answer, within a time limit. */
+function request(msg) {
+  const e = getEngine();
+  const id = nextRequest++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      e.pending.delete(id);
+      // The driver is stuck. Leave that thread to it and start a fresh one next time.
+      if (engine === e) engine = null;
+      e.worker.terminate().catch(() => {});
+      reject(new Error("The ASIO driver isn't responding. Unplug and replug the interface, or pick another input."));
+    }, ASIO_TIMEOUT_MS);
+    e.pending.set(id, {
+      resolve: (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      reject: (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    });
+    e.worker.postMessage({ id, ...msg });
+  });
+}
+
+async function stopAsio() {
+  const e = engine;
+  if (!e || !e.streaming) return;
+  Atomics.store(new Int32Array(e.stopFlag), 0, 1);
+  await Promise.race([e.closed, new Promise((r) => setTimeout(r, 2000))]);
+}
+
+async function startAsio(sender, { name, rate }) {
+  await stopAsio();
+  const e = getEngine();
+  e.sender = sender;
+  e.closed = new Promise((r) => (e.markClosed = r));
+  e.streaming = true;
+  try {
+    return await request({ cmd: "open", name, rate, frames: ASIO_FRAMES });
+  } catch (err) {
+    e.streaming = false;
+    e.markClosed?.();
+    throw err;
+  }
+}
+
+// Requests from the window run one at a time, in order.
+let asioQueue = Promise.resolve();
+function serial(fn) {
+  const run = asioQueue.then(fn);
+  asioQueue = run.catch(() => {});
+  return run;
+}
+
 function uniquePath(folder, base) {
   let candidate = path.join(folder, `${base}.wav`);
   for (let n = 2; fs.existsSync(candidate); n++) candidate = path.join(folder, `${base} (${n}).wav`);
@@ -88,6 +197,17 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "media");
 
   ipcMain.handle("folder:default", () => defaultFolder());
+
+  // Scanning needs PortAudio to itself, so an open stream is stopped first; the window reopens it after.
+  ipcMain.handle("asio:list", () =>
+    serial(async () => {
+      await stopAsio();
+      const list = await request({ cmd: "list" });
+      return list.map(({ name, rates, defaultSampleRate, maxInputChannels }) => ({ name, rates, defaultSampleRate, maxInputChannels }));
+    }),
+  );
+  ipcMain.handle("asio:open", (e, opts) => serial(() => startAsio(e.sender, opts)));
+  ipcMain.handle("asio:close", () => serial(() => stopAsio()));
 
   ipcMain.handle("folder:choose", async (e, current) => {
     const res = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
@@ -176,4 +296,7 @@ app.whenReady().then(() => {
   createWindow();
 });
 
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", async () => {
+  await serial(() => stopAsio());
+  app.quit();
+});

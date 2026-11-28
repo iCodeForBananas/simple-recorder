@@ -50,7 +50,29 @@ interface down to one processed channel). An AudioWorklet hands back raw float
 samples in blocks, `renderer/wav.js` encodes them, and the main process
 (`main.js`) appends them to the file and rewrites the WAV header each block.
 
-Audio goes through Windows' shared-mode driver, so the sample rate is whatever
-Windows has the Scarlett set to (Sound settings, or Focusrite Control).
+### ASIO
+
+When the Focusrite USB ASIO driver is installed, the app records through it by
+default, with a sample-rate picker (44.1 to 192 kHz; ASIO sets the
+interface's rate, so Windows audio on the Scarlett follows it). Windows audio
+devices are still in the list, under "Windows audio"; a device you pick
+yourself is remembered over the default.
+
+Chromium can't open ASIO drivers, so ASIO goes through PortAudio:
+`portaudio.js` binds `native/portaudio-asio.dll` with koffi, and every
+PortAudio call runs on one audio thread (`asio-worker.js`), never the main
+process's thread, because a driver can block for seconds while the
+interface changes sample rate. The main process only sends that thread
+commands, with time limits.
+
+`native/portaudio-asio.dll` is PortAudio's ASIO-enabled 64-bit Windows build
+from the sounddevice project's portaudio-binaries (PortAudio: MIT; ASIO:
+Steinberg's ASIO SDK). It's copied from the `sounddevice` 0.5.6 wheel
+(`_sounddevice_data/portaudio-binaries/libportaudio64bit-asio.dll`).
+
+### Windows audio
+
+Through Windows' shared-mode driver the sample rate is whatever Windows has
+the interface set to (Sound settings, or Focusrite Control).
 
 `wav.test.mjs` and `edit.test.mjs` run as part of the repo's `npm test`.

@@ -18,6 +18,7 @@ const TICKS = [-48, -36, -24, -12, -6, -3, 0];
 const $ = (sel) => document.querySelector(sel);
 const els = {
   device: $("#device"),
+  rate: $("#rate"),
   output: $("#output"),
   recorderView: $("#recorder-view"),
   deviceInfo: $("#device-info"),
@@ -62,7 +63,7 @@ const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 
 // ---------- State ----------
 
-let graph = null; // { ctx, stream, node }
+let graph = null; // see Devices
 let channelsIn = 0;
 let recording = null; // { files: [{ id, channels: [0] | [1] | [0, 1], numChannels }], frames, rate, bits }
 let stopping = false;
@@ -131,19 +132,45 @@ registerProcessor("capture", Capture);
 `;
 
 // ---------- Devices ----------
+//
+// Two kinds of input. ASIO devices (the Scarlett's own Focusrite USB ASIO
+// driver) are read by the main process through PortAudio and arrive here as
+// blocks; their ids are "asio:<driver name>". Everything else is a Windows
+// device opened with getUserMedia and read by the worklet above. Either way
+// `graph` is { kind, rate, start(), stop(), close() } and blocks go through
+// handleBlock(), so metering and recording don't care which.
 
-async function listDevices() {
+const ASIO = "asio:";
+let asioDevices = [];
+let asioScanned = false;
+
+/** Scanning ASIO loads every ASIO driver, which takes a second or two, so it's only redone when asked. */
+async function listDevices(rescanAsio = false) {
   const all = await navigator.mediaDevices.enumerateDevices();
   listOutputs(all);
+  if (rescanAsio || !asioScanned) {
+    asioDevices = await api.asioList().catch(() => []);
+    asioScanned = true;
+  }
   const inputs = all.filter((d) => d.kind === "audioinput" && d.deviceId !== "communications");
-  els.device.replaceChildren(
-    ...inputs.map((d, i) => {
-      const o = document.createElement("option");
-      o.value = d.deviceId;
-      o.textContent = d.label || `Input ${i + 1}`;
-      return o;
-    }),
-  );
+  const option = (value, label) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    return o;
+  };
+  const groups = [];
+  if (asioDevices.length) {
+    const g = document.createElement("optgroup");
+    g.label = "ASIO (best for an audio interface)";
+    g.append(...asioDevices.map((d) => option(ASIO + d.name, `${d.name} (ASIO)`)));
+    groups.push(g);
+  }
+  const w = document.createElement("optgroup");
+  w.label = "Windows audio";
+  w.append(...inputs.map((d, i) => option(d.deviceId, d.label || `Input ${i + 1}`)));
+  groups.push(w);
+  els.device.replaceChildren(...groups);
   return inputs;
 }
 
@@ -151,6 +178,12 @@ async function listDevices() {
 function findFocusrite(inputs) {
   const all = inputs.filter((d) => /scarlett|focusrite/i.test(d.label));
   return all.find((d) => d.deviceId !== "default") ?? all[0];
+}
+
+/** The Focusrite's ASIO driver, if it's installed and the interface is connected. */
+function findFocusriteAsio() {
+  const d = asioDevices.find((a) => /scarlett|focusrite/i.test(a.name));
+  return d ? ASIO + d.name : undefined;
 }
 
 /**
@@ -196,11 +229,7 @@ function capture(deviceId) {
 function closeGraph() {
   const g = graph;
   graph = null;
-  if (!g) return;
-  g.node.port.onmessage = null;
-  g.node.disconnect();
-  g.stream.getTracks().forEach((t) => t.stop());
-  void g.ctx.close();
+  g?.close();
 }
 
 function showError(message) {
@@ -208,66 +237,40 @@ function showError(message) {
   els.error.hidden = !message;
 }
 
-/** Open a device and start the meters. With no id: the saved one, then a Focusrite, then the default. */
-async function openDevice(wantedId) {
+/**
+ * Open an input and start the meters. With no id: the saved one, then the
+ * Focusrite's ASIO driver, then the Focusrite as a Windows device, then the
+ * Windows default.
+ */
+// One open at a time, and only the latest request: picking three devices (or
+// rates) quickly opens the last one once, rather than all three in turn.
+let openRequest = null;
+let openLoop = null;
+function openDevice(wantedId, { rescan = false } = {}) {
+  openRequest = { wantedId, rescan: rescan || Boolean(openRequest?.rescan) };
+  openLoop ??= (async () => {
+    while (openRequest) {
+      const req = openRequest;
+      openRequest = null;
+      await openDeviceNow(req.wantedId, req.rescan);
+    }
+    openLoop = null;
+  })();
+  return openLoop;
+}
+
+async function openDeviceNow(wantedId, rescan) {
   closeGraph();
   showError("");
   els.deviceInfo.textContent = "Connecting…";
   try {
-    let inputs = await listDevices();
-    let id = inputs.some((d) => d.deviceId === wantedId) ? wantedId : undefined;
-    if (!id) {
-      const focusrite = findFocusrite(inputs);
-      id = inputs.find((d) => d.deviceId === settings.deviceId)?.deviceId ?? focusrite?.deviceId;
-    }
-    let stream = await capture(id);
-
-    // Labels only show once access is granted, so look for the Scarlett again.
-    if (!id) {
-      inputs = await listDevices();
-      const focusrite = findFocusrite(inputs);
-      if (focusrite && focusrite.deviceId !== stream.getAudioTracks()[0]?.getSettings().deviceId) {
-        stream.getTracks().forEach((t) => t.stop());
-        id = focusrite.deviceId;
-        stream = await capture(id);
-      }
-    }
-
-    const track = stream.getAudioTracks()[0];
-    const ts = track.getSettings();
-    const ctx = new AudioContext(ts.sampleRate ? { sampleRate: ts.sampleRate, latencyHint: "playback" } : { latencyHint: "playback" });
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
-    await ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-
-    const source = ctx.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(ctx, "capture", {
-      numberOfInputs: 1,
-      numberOfOutputs: 1,
-      outputChannelCount: [1],
-      channelCountMode: "max",
-      channelInterpretation: "discrete",
-    });
-    // A silent path to the output keeps the node running. Nothing is heard.
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    source.connect(node).connect(mute).connect(ctx.destination);
-    node.port.onmessage = onBlock;
-    await ctx.resume();
-
-    graph = { ctx, stream, node };
-    settings.deviceId = id || ts.deviceId;
-    save();
-    els.device.value = settings.deviceId ?? "";
-    channelsIn = ts.channelCount ?? 0;
-    showDeviceInfo();
-
-    track.onended = () => {
-      if (recording) void stopRecording();
-      closeGraph();
-      showError("The audio interface was disconnected. Plug it back in and pick it from the list.");
-      render();
-    };
+    const inputs = await listDevices(rescan);
+    const known = (id) => id && (id.startsWith(ASIO) ? asioDevices.some((d) => ASIO + d.name === id) : inputs.some((d) => d.deviceId === id));
+    // A device you picked yourself wins; otherwise the Focusrite's ASIO driver beats whatever was used last.
+    const picked = settings.devicePicked ? settings.deviceId : undefined;
+    const id = [wantedId, picked, findFocusriteAsio(), settings.deviceId, findFocusrite(inputs)?.deviceId].find(known);
+    if (id?.startsWith(ASIO)) await openAsio(id.slice(ASIO.length));
+    else await openWindowsDevice(id);
   } catch (err) {
     closeGraph();
     const name = err?.name;
@@ -281,27 +284,152 @@ async function openDevice(wantedId) {
   render();
 }
 
-function showDeviceInfo() {
-  if (!graph) return;
-  const rate = graph.ctx.sampleRate;
-  els.deviceInfo.textContent = `${(rate / 1000).toLocaleString()} kHz · ${channelsIn === 1 ? "mono" : `${channelsIn} channels`}`;
-  els.monoWarning.hidden = channelsIn !== 1;
+async function openWindowsDevice(wantedId) {
+  let id = wantedId;
+  let stream = await capture(id);
+
+  // Labels only show once access is granted, so look for the Scarlett again.
+  if (!id) {
+    const inputs = await listDevices();
+    const focusrite = findFocusrite(inputs);
+    if (focusrite && focusrite.deviceId !== stream.getAudioTracks()[0]?.getSettings().deviceId) {
+      stream.getTracks().forEach((t) => t.stop());
+      id = focusrite.deviceId;
+      stream = await capture(id);
+    }
+  }
+
+  const track = stream.getAudioTracks()[0];
+  const ts = track.getSettings();
+  const ctx = new AudioContext(ts.sampleRate ? { sampleRate: ts.sampleRate, latencyHint: "playback" } : { latencyHint: "playback" });
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+  await ctx.audioWorklet.addModule(url);
+  URL.revokeObjectURL(url);
+
+  const source = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, "capture", {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [1],
+    channelCountMode: "max",
+    channelInterpretation: "discrete",
+  });
+  // A silent path to the output keeps the node running. Nothing is heard.
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  source.connect(node).connect(mute).connect(ctx.destination);
+  node.port.onmessage = (e) => {
+    const { peaks, data, final, channels } = e.data;
+    if (channels && channels !== channelsIn) {
+      channelsIn = channels;
+      showDeviceInfo();
+    }
+    handleBlock(peaks, data, final);
+  };
+  await ctx.resume();
+
+  graph = {
+    kind: "windows",
+    rate: ctx.sampleRate,
+    start: async () => {
+      await ctx.resume();
+      node.port.postMessage("start");
+    },
+    // The worklet sends what's left of its block, marked final; that finishes the take.
+    stop: () => node.port.postMessage("stop"),
+    close: () => {
+      node.port.onmessage = null;
+      node.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      void ctx.close();
+    },
+  };
+  settings.deviceId = id || ts.deviceId;
+  save();
+  els.device.value = settings.deviceId ?? "";
+  channelsIn = ts.channelCount ?? 0;
+  showDeviceInfo();
+
+  track.onended = () => {
+    if (recording) void stopRecording();
+    closeGraph();
+    showError("The audio interface was disconnected. Plug it back in and pick it from the list.");
+    render();
+  };
 }
 
-// ---------- Blocks from the audio thread ----------
+async function openAsio(name) {
+  const requested = settings.asioRate;
+  const info = await api.asioOpen({ name, rate: requested });
+  api.onAsioBlock((l, r) => {
+    let pl = 0;
+    let pr = 0;
+    for (let i = 0; i < l.length; i++) {
+      const a = l[i] < 0 ? -l[i] : l[i];
+      const b = r[i] < 0 ? -r[i] : r[i];
+      if (a > pl) pl = a;
+      if (b > pr) pr = b;
+    }
+    handleBlock([pl, pr], [l, r], false);
+  });
+  api.onAsioError((message) => {
+    if (recording) void finishRecording();
+    closeGraph();
+    showError(`The ASIO input stopped: ${message}`);
+    render();
+  });
+  graph = {
+    kind: "asio",
+    rate: info.rate,
+    rates: info.rates,
+    start: async () => {},
+    // Blocks arrive already captured, so the take ends with the last one in.
+    stop: () => void finishRecording(),
+    close: () => {
+      api.onAsioBlock(() => {});
+      void api.asioClose();
+    },
+  };
+  settings.deviceId = ASIO + name;
+  // The driver can refuse a rate and fall back; record that, unless a newer choice is already waiting.
+  if (!openRequest && info.rate !== requested) settings.asioRate = info.rate;
+  save();
+  els.device.value = settings.deviceId;
+  channelsIn = info.channels;
+  showDeviceInfo();
+}
 
-function onBlock(e) {
-  const { peaks, data, final, channels } = e.data;
+function showDeviceInfo() {
+  if (!graph) return;
+  const rate = graph.rate;
+  els.monoWarning.hidden = channelsIn !== 1;
+  if (graph.kind === "asio") {
+    els.rate.hidden = false;
+    els.rate.replaceChildren(
+      ...graph.rates.map((r) => {
+        const o = document.createElement("option");
+        o.value = String(r);
+        o.textContent = `${(r / 1000).toLocaleString()} kHz`;
+        return o;
+      }),
+    );
+    els.rate.value = String(rate);
+    els.deviceInfo.textContent = "ASIO · inputs 1 + 2";
+  } else {
+    els.rate.hidden = true;
+    els.deviceInfo.textContent = `${(rate / 1000).toLocaleString()} kHz · ${channelsIn === 1 ? "mono" : `${channelsIn} channels`}`;
+  }
+}
+
+// ---------- Blocks ----------
+
+function handleBlock(peaks, data, final) {
   for (const ch of [0, 1]) {
     levels[ch] = Math.max(levels[ch], peaks[ch]);
     if (peaks[ch] >= 0.999 && !clipped[ch]) {
       clipped[ch] = true;
       els.rows[ch].querySelector(".clip").classList.add("on");
     }
-  }
-  if (channels && channels !== channelsIn) {
-    channelsIn = channels;
-    showDeviceInfo();
   }
   if (data && recording && data[0].length) {
     recording.frames += data[0].length;
@@ -318,8 +446,7 @@ function onBlock(e) {
 
 async function startRecording() {
   if (!graph || recording || stopping || !settings.armed.some(Boolean)) return;
-  await graph.ctx.resume();
-  const rate = graph.ctx.sampleRate;
+  const rate = graph.rate;
   const bits = settings.bitDepth;
   const both = settings.armed[0] && settings.armed[1];
   const plan =
@@ -345,7 +472,7 @@ async function startRecording() {
     els.rows[ch].querySelector(".clip").classList.remove("on");
   }
   els.timer.textContent = "0:00";
-  graph.node.port.postMessage("start");
+  await graph.start();
   render();
   void refreshTakes();
 }
@@ -354,12 +481,13 @@ function stopRecording() {
   if (!recording || stopping) return;
   stopping = true;
   render();
-  if (graph) graph.node.port.postMessage("stop");
+  if (graph) graph.stop();
   else void finishRecording();
 }
 
 async function finishRecording() {
   const r = recording;
+  if (!r) return;
   recording = null;
   stopping = false;
   await api.stopTake(r.files.map((f) => f.id));
@@ -436,6 +564,7 @@ function render() {
   els.record.disabled = !graph || (!busy && !(a || b));
   els.timer.classList.toggle("on", busy);
   els.device.disabled = busy;
+  els.rate.disabled = busy;
   els.split.checked = settings.split;
   els.split.disabled = busy || !(a && b);
   els.bits.disabled = busy;
@@ -607,7 +736,16 @@ els.split.addEventListener("change", () => {
   save();
   render();
 });
-els.device.addEventListener("change", () => void openDevice(els.device.value));
+els.device.addEventListener("change", () => {
+  settings.devicePicked = true;
+  save();
+  void openDevice(els.device.value);
+});
+els.rate.addEventListener("change", () => {
+  settings.asioRate = Number(els.rate.value);
+  save();
+  void openDevice(settings.deviceId);
+});
 els.output.addEventListener("change", () => {
   settings.outputId = els.output.value;
   save();
@@ -651,13 +789,10 @@ window.addEventListener("keydown", (e) => {
 });
 
 navigator.mediaDevices.addEventListener("devicechange", async () => {
-  const inputs = await listDevices();
+  await listDevices();
   if (graph) els.device.value = settings.deviceId ?? "";
   // The Scarlett came back (or arrived): connect to it if nothing is open.
-  if (!graph && !recording) {
-    const focusrite = inputs.find((d) => d.deviceId === settings.deviceId) ?? findFocusrite(inputs);
-    if (focusrite) void openDevice(focusrite.deviceId);
-  }
+  if (!graph && !recording) void openDevice(undefined, { rescan: true });
 });
 
 window.addEventListener("focus", () => void refreshTakes());
@@ -669,6 +804,6 @@ window.addEventListener("focus", () => void refreshTakes());
   }
   setupMeters();
   render();
-  await openDevice(settings.deviceId);
+  await openDevice(undefined, { rescan: true });
   await refreshTakes();
 })();
