@@ -7,88 +7,94 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <main id="recorder-view">
-      <section class="panel">
-        <h2>Devices</h2>
-        <div class="device-grid">
-          <label for="device" class="muted">Record from</label>
-          <div class="row">
-            <select id="device" aria-label="Record from"></select>
+    <main id="recorder-view" class="recorder">
+      <header class="appbar">
+        <h1 class="brand">Recorder</h1>
+        <div class="devices">
+          <div class="device">
+            <label for="device">Record from</label>
+            <select id="device"></select>
             <select id="rate" aria-label="Sample rate" title="ASIO sets the interface's sample rate" hidden></select>
-            <span id="device-info" class="muted"></span>
+            <span id="device-info" class="hint"></span>
           </div>
-          <label for="output" class="muted">Play back on</label>
-          <div class="row">
-            <select id="output" aria-label="Play back on"></select>
+          <div class="device">
+            <label for="output">Play on</label>
+            <select id="output"></select>
+            <label class="volume" title="How loud playback is here. Doesn't change what's recorded or exported.">
+              <span class="visually-hidden">Playback volume</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10L5 10H2z" /><path d="M11 5.5a3.5 3.5 0 0 1 0 5" fill="none" /></svg>
+              <input id="play-volume" type="range" min="0" max="100" step="1" />
+              <span id="play-volume-value" class="hint"></span>
+            </label>
           </div>
         </div>
-        <p id="error" class="callout error" hidden></p>
-        <p id="mono-warning" class="callout warn" hidden>
-          This input is giving one channel, so Input 2 will be a copy of Input 1. If this is the Scarlett, pick its stereo entry
-          (often “Analogue 1 + 2”) from the list.
-        </p>
-      </section>
+      </header>
 
-      <section class="panel">
-        <h2>Levels</h2>
-        <div class="meters">
-          <div class="meter-row" data-ch="0">
-            <button class="arm" type="button" aria-pressed="true">Input 1</button>
-            <div class="meter"><div class="fill"></div><div class="cover"></div><div class="hold"></div></div>
-            <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset.">CLIP</button>
-          </div>
-          <div class="meter-row" data-ch="1">
-            <button class="arm" type="button" aria-pressed="true">Input 2</button>
-            <div class="meter"><div class="fill"></div><div class="cover"></div><div class="hold"></div></div>
-            <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset.">CLIP</button>
-          </div>
-          <div class="scale" id="scale"></div>
-        </div>
-        <p class="muted small">
-          Set levels with the gain knobs on the Scarlett: aim for peaks around −12 and never let CLIP light. To hear yourself, use the
-          interface's Direct Monitor; this app doesn't play the inputs back.
-        </p>
-      </section>
+      <p id="error" class="callout error" hidden></p>
+      <p id="mono-warning" class="callout warn" hidden>
+        This input is giving one channel, so Input 2 will be a copy of Input 1. If this is the Scarlett, pick its stereo entry (often “Analogue
+        1 + 2”) from the list.
+      </p>
 
-      <section class="panel">
-        <h2>Record</h2>
-        <div class="transport">
-          <button id="record" type="button" aria-label="Start recording"><span></span></button>
-          <div id="timer">0:00</div>
-          <p id="hint" class="muted small"></p>
-        </div>
-        <div class="options">
-          <label class="field">
-            <span class="muted">Name</span>
-            <input id="name" type="text" spellcheck="false" />
-          </label>
-          <label class="check"><input id="split" type="checkbox" /> Separate file for each input</label>
-          <label class="field">
-            <span class="muted">Format</span>
-            <select id="bits"></select>
-          </label>
-        </div>
-        <div class="row folder-row">
-          <span class="muted">Saving to</span>
-          <span id="folder" class="path"></span>
-          <button id="choose-folder" type="button" class="secondary">Change…</button>
-          <button id="open-folder" type="button" class="secondary">Open folder</button>
-        </div>
-      </section>
+      <div class="desk">
+        <section class="console" aria-label="Record">
+          <div class="meters">
+            <div class="meter-row" data-ch="0">
+              <button class="arm" type="button" aria-pressed="true">Input 1</button>
+              <div class="meter"><div class="fill"></div><div class="cover"></div><div class="hold"></div></div>
+              <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset.">CLIP</button>
+            </div>
+            <div class="meter-row" data-ch="1">
+              <button class="arm" type="button" aria-pressed="true">Input 2</button>
+              <div class="meter"><div class="fill"></div><div class="cover"></div><div class="hold"></div></div>
+              <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset.">CLIP</button>
+            </div>
+            <div class="scale" id="scale"></div>
+          </div>
+          <p class="hint levels-hint">
+            Set levels with the gain knobs on the Scarlett: peaks around −12, and never let CLIP light. Hear yourself through the interface's
+            Direct Monitor.
+          </p>
 
-      <section class="panel">
-        <h2>Takes <span id="take-count" class="muted"></span></h2>
-        <p id="no-takes" class="muted small">Nothing recorded in this folder yet.</p>
-        <ul id="takes"></ul>
-      </section>
+          <div class="transport">
+            <button id="record" type="button" aria-label="Start recording"><span></span></button>
+            <div id="timer">0:00</div>
+            <p id="hint" class="hint"></p>
+          </div>
+
+          <div class="take-options">
+            <label class="field">
+              <span>Name</span>
+              <input id="name" type="text" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span>Format</span>
+              <select id="bits"></select>
+            </label>
+            <label class="check"><input id="split" type="checkbox" /> Separate file for each input</label>
+          </div>
+          <div class="folder-row">
+            <span class="hint">Saving to</span>
+            <span id="folder" class="path"></span>
+            <button id="choose-folder" type="button" class="secondary">Change…</button>
+            <button id="open-folder" type="button" class="secondary">Open</button>
+          </div>
+        </section>
+
+        <section class="takes-panel">
+          <h2>Takes <span id="take-count" class="count"></span></h2>
+          <p id="no-takes" class="empty">Nothing recorded in this folder yet. Press record, or the space bar, to make the first take.</p>
+          <ul id="takes"></ul>
+        </section>
+      </div>
     </main>
 
     <main id="editor-view" class="editor" hidden>
-      <div class="editor-head">
-        <button id="ed-back" type="button" class="secondary">← Recorder</button>
+      <header class="appbar editor-head">
+        <button id="ed-back" type="button" class="secondary back">Recorder</button>
         <h1 id="ed-title"></h1>
-        <span id="ed-info" class="muted"></span>
-      </div>
+        <span id="ed-info" class="hint"></span>
+      </header>
 
       <div class="toolbar" role="toolbar" aria-label="Editing">
         <button id="ed-play" type="button" class="primary" title="Space">Play</button>
@@ -100,9 +106,9 @@
         <button id="ed-undo" type="button" class="secondary" title="Ctrl+Z">Undo</button>
         <button id="ed-redo" type="button" class="secondary" title="Ctrl+Y">Redo</button>
         <span class="grow"></span>
-        <button id="ed-zoom-out" type="button" class="secondary" title="−" aria-label="Zoom out">−</button>
+        <button id="ed-zoom-out" type="button" class="secondary icon" title="Zoom out (−)" aria-label="Zoom out">−</button>
         <button id="ed-fit" type="button" class="secondary" title="Show the whole take">Fit</button>
-        <button id="ed-zoom-in" type="button" class="secondary" title="+" aria-label="Zoom in">+</button>
+        <button id="ed-zoom-in" type="button" class="secondary icon" title="Zoom in (+)" aria-label="Zoom in">+</button>
       </div>
 
       <div class="timeline">
@@ -119,35 +125,80 @@
         <span>Selection <b id="ed-sel">none</b></span>
         <span>Length <b id="ed-len">0:00.000</b></span>
         <span id="ed-parts"></span>
+        <span class="grow"></span>
+        <span class="hint keys"><kbd>Space</kbd> play <kbd>Del</kbd> cut <kbd>C</kbd> crop <kbd>S</kbd> split <kbd>Ctrl</kbd>+scroll zoom</span>
       </div>
-      <p class="muted small">
-        Click to place the playhead, drag to select, Shift+click to extend. Scroll to move along, Ctrl+scroll to zoom.
-        Space plays (the selection, if there is one). Delete cuts, C crops, S splits at the playhead into parts.
-      </p>
 
-      <section class="panel">
-        <h2>Tracks</h2>
-        <div id="ed-mixer" class="mixer"></div>
-        <p class="muted small">Effects play live and are applied on export. Double-click a slider to zero it.</p>
-      </section>
+      <div class="editor-cols">
+        <section class="panel">
+          <h2>Tracks</h2>
+          <div id="ed-mixer" class="mixer"></div>
+          <p class="hint">Effects play live and are applied on export. Double-click a slider to zero it.</p>
+        </section>
 
-      <section class="panel">
-        <h2>Export</h2>
-        <div class="options">
-          <label class="field">
-            <span class="muted">Name</span>
-            <input id="ed-name" type="text" spellcheck="false" />
-          </label>
-          <label class="check" id="ed-sep-wrap" title="On: each track as its own mono file, with its effects. Off: one stereo mix, with pan, mute and solo."><input id="ed-separate" type="checkbox" /> Separate file for each track</label>
-          <label class="check" id="ed-parts-wrap"><input id="ed-each-part" type="checkbox" checked /> Each part as its own file</label>
-          <label class="field">
-            <span class="muted">Format</span>
-            <select id="ed-bits"></select>
-          </label>
-          <button id="ed-export" type="button" class="primary">Export WAV</button>
+        <div class="side">
+          <section class="panel loudness">
+            <h2>Loudness <span id="ld-measuring" class="measuring" hidden>measuring…</span></h2>
+            <label class="field target">
+              <span>Target</span>
+              <select id="ld-target"></select>
+            </label>
+            <div class="ld-stats">
+              <div class="stat big">
+                <span class="stat-label">Integrated</span>
+                <span id="ld-integrated" class="stat-value">—</span>
+                <span id="ld-delta" class="stat-sub"></span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">True peak</span>
+                <span id="ld-peak" class="stat-value">—</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">At the playhead</span>
+                <span id="ld-short" class="stat-value">—</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Loudest 3 s</span>
+                <span id="ld-loudest" class="stat-value">—</span>
+              </div>
+            </div>
+            <p id="ld-verdict" class="verdict"></p>
+            <div class="ld-master">
+              <label class="fx-control">
+                <span class="fx-label">Master</span>
+                <input id="ld-master-gain" type="range" min="-24" max="24" step="0.1" />
+                <span id="ld-master-gain-value" class="fx-value"></span>
+              </label>
+              <div class="ld-actions">
+                <label class="check" title="Holds peaks at the target's ceiling so the mix can be made louder without clipping."><input id="ld-limiter" type="checkbox" /> Limiter</label>
+                <button id="ld-normalize" type="button" class="primary">Normalize</button>
+              </div>
+            </div>
+            <p class="hint">
+              Measured on the stereo mix, effects and master included, the way streaming services measure. The blue line under the waveforms is
+              loudness over time; red is louder than the target. The master applies to the stereo-mix export.
+            </p>
+          </section>
+
+          <section class="panel">
+            <h2>Export</h2>
+            <div class="export-options">
+              <label class="field">
+                <span>Name</span>
+                <input id="ed-name" type="text" spellcheck="false" />
+              </label>
+              <label class="field">
+                <span>Format</span>
+                <select id="ed-bits"></select>
+              </label>
+              <label class="check" id="ed-sep-wrap" title="On: each track as its own mono file, with its effects. Off: one stereo mix, with pan, mute, solo and the master."><input id="ed-separate" type="checkbox" /> Separate file for each track</label>
+              <label class="check" id="ed-parts-wrap"><input id="ed-each-part" type="checkbox" checked /> Each part as its own file</label>
+              <button id="ed-export" type="button" class="primary">Export WAV</button>
+            </div>
+            <p id="ed-result" class="small" hidden></p>
+          </section>
         </div>
-        <p id="ed-result" class="small" hidden></p>
-      </section>
+      </div>
     </main>
     <script type="module" src="app.js"></script>
   </body>

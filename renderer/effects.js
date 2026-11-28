@@ -156,30 +156,61 @@ function trackChain(ctx, input, out, reverbBus, fx, { full, pan }) {
   return { set };
 }
 
+/** The master bus with nothing on it. `ceiling` is where the limiter holds peaks, in dB. */
+export function defaultMaster() {
+  return { gainDb: 0, limiter: false, ceiling: -1 };
+}
+
 /**
- * Wire every track into `destination`. `buffers` are one mono AudioBuffer
- * per track. Returns { sources, set(fxList) }; start the sources yourself.
+ * Wire every track into `destination`, through the master bus (gain, then an
+ * optional limiter). `buffers` are one mono AudioBuffer per track.
+ *
+ * Returns { sources, set(fxList), setMaster(master) }; start the sources yourself.
  */
-export function buildMix(ctx, buffers, fxList, destination, { full = false, pan = true } = {}) {
+export function buildMix(ctx, buffers, fxList, destination, { full = false, pan = true, master = defaultMaster() } = {}) {
+  // Master bus: left out entirely when it does nothing and nothing will change it.
+  let bus = destination;
+  const m = {};
+  if (full || master.gainDb !== 0 || master.limiter) {
+    m.gain = ctx.createGain();
+    m.limiter = ctx.createDynamicsCompressor();
+    m.gain.connect(m.limiter).connect(destination);
+    bus = m.gain;
+  }
+  const setMaster = (mst) => {
+    if (!m.gain) return;
+    const now = ctx.currentTime;
+    const to = (param, v) => (full ? param.setTargetAtTime(v, now, 0.015) : (param.value = v));
+    to(m.gain.gain, dbToGain(mst.gainDb));
+    // A limiter from the compressor: hard knee, fast, high ratio, a little under the ceiling
+    // (it can overshoot slightly); off, a compressor that never acts.
+    to(m.limiter.threshold, mst.limiter ? mst.ceiling - 1 : 0);
+    to(m.limiter.knee, 0);
+    to(m.limiter.ratio, mst.limiter ? 20 : 1);
+    to(m.limiter.attack, 0.001);
+    to(m.limiter.release, 0.08);
+  };
+
   const anyReverb = full || fxList.some((f) => f.reverb > 0);
   let reverbBus = null;
   if (anyReverb) {
     reverbBus = ctx.createGain();
     const conv = ctx.createConvolver();
     conv.buffer = impulse(ctx);
-    reverbBus.connect(conv).connect(destination);
+    reverbBus.connect(conv).connect(bus);
   }
   const sources = [];
   const chains = buffers.map((buf, i) => {
     const s = ctx.createBufferSource();
     s.buffer = buf;
     sources.push(s);
-    return trackChain(ctx, s, destination, reverbBus, fxList[i], { full, pan });
+    return trackChain(ctx, s, bus, reverbBus, fxList[i], { full, pan });
   });
   const set = (list) => {
     const on = audible(list);
     chains.forEach((c, i) => c.set(list[i], on[i]));
   };
   set(fxList);
-  return { sources, set };
+  setMaster(master);
+  return { sources, set, setMaster };
 }

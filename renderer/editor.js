@@ -7,24 +7,29 @@
 
 import { buildPeaks, breakPositions, crop, cut, joinPositions, parts, rangeMinMax, render, splitAt, timelineLength, wholeClip } from "./edit.js";
 import { BIT_DEPTHS, decodeWav, encodeFrames, safeFileName, wavHeader } from "./wav.js";
-import { COMPRESSORS, EQ_BANDS, buildMix, defaultFx, defaultFxFor, panLabel } from "./effects.js";
+import { COMPRESSORS, EQ_BANDS, buildMix, defaultFx, defaultFxFor, defaultMaster, panLabel } from "./effects.js";
+import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 
 const RULER = 24;
+const LOUD_H = 96; // the loudness lane under the waveforms
+const LOUD_TOP = -2; // LUFS at the top of that lane
+const LOUD_BOTTOM = -30; // and at the bottom: songs live around −8 to −20
+const TARGET_KEY = "recorder-loudness-target";
 const PEAK_BUCKET = 256;
 const FADE_SECONDS = 0.004;
 const COLORS = {
-  bg: "#111214",
-  lane: "#17181b",
-  line: "#2e3137",
-  wave: "#5fd38d",
-  waveSel: "#a6f0c4",
-  sel: "rgba(245, 197, 24, 0.16)",
-  selEdge: "rgba(245, 197, 24, 0.7)",
+  bg: "#12151b",
+  lane: "#171b22",
+  line: "#2d3440",
+  wave: "#4fd08c",
+  waveSel: "#b4f0cf",
+  sel: "rgba(124, 196, 255, 0.14)",
+  selEdge: "rgba(124, 196, 255, 0.75)",
   playhead: "#ffffff",
   cutMark: "rgba(255, 255, 255, 0.28)",
-  part: "#f5c518",
-  text: "#9a9ea6",
+  part: "#f2b33d",
+  text: "#8d96a8",
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -36,7 +41,7 @@ function clock(seconds) {
   return `${m}:${(s - m * 60).toFixed(3).padStart(6, "0")}`;
 }
 
-export function createEditor({ api, getOutputId, onClose }) {
+export function createEditor({ api, getOutputId, getVolume, onClose }) {
   const els = {
     view: $("#editor-view"),
     back: $("#ed-back"),
@@ -65,6 +70,18 @@ export function createEditor({ api, getOutputId, onClose }) {
     partsWrap: $("#ed-parts-wrap"),
     bits: $("#ed-bits"),
     exportBtn: $("#ed-export"),
+    target: $("#ld-target"),
+    integrated: $("#ld-integrated"),
+    delta: $("#ld-delta"),
+    truePeak: $("#ld-peak"),
+    shortTerm: $("#ld-short"),
+    loudest: $("#ld-loudest"),
+    verdict: $("#ld-verdict"),
+    measuring: $("#ld-measuring"),
+    masterGain: $("#ld-master-gain"),
+    masterGainValue: $("#ld-master-gain-value"),
+    limiter: $("#ld-limiter"),
+    normalize: $("#ld-normalize"),
     mixer: $("#ed-mixer"),
     result: $("#ed-result"),
   };
@@ -87,6 +104,14 @@ export function createEditor({ api, getOutputId, onClose }) {
   let playhead = 0;
   let selection = null; // [a, b] timeline frames, a < b
   let rendered = null; // { clips, buffers }: one mono AudioBuffer per track
+
+  // Loudness of the stereo mix (effects and master included), measured after each change.
+  let loud = null; // measure()'s result
+  let measuredFor = null; // the clips it was measured for
+  let measureTimer = 0;
+  let measureRun = 0;
+  let normalizing = false;
+  const target = () => TARGETS.find((t) => t.key === els.target.value) ?? TARGETS[0];
   let ctx = null;
   let playing = null; // { source, from, startedAt, end, returnTo }
   let raf = 0;
@@ -113,7 +138,9 @@ export function createEditor({ api, getOutputId, onClose }) {
       });
     }
     const base = files.length > 1 ? files[0].name.replace(/ - Input \d+\.wav$/i, "") : files[0].name.replace(/\.wav$/i, "");
-    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1, fx: defaultFxFor(lanes.length, files.length > 1) };
+    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1, fx: defaultFxFor(lanes.length, files.length > 1), master: defaultMaster() };
+    loud = null;
+    measuredFor = null;
     clips = wholeClip(frames);
     undoStack = [];
     redoStack = [];
@@ -125,13 +152,14 @@ export function createEditor({ api, getOutputId, onClose }) {
     // interface captured, and nothing the edit does can clip it.
     els.bits.value = "32";
     els.title.textContent = base;
-    els.info.textContent = `${lanes.length === 1 ? "mono" : `${lanes.length} inputs`} · ${(rate / 1000).toLocaleString()} kHz`;
+    els.info.textContent = `${lanes.length === 1 ? "Mono" : `${lanes.length} inputs`}, ${(rate / 1000).toLocaleString()} kHz`;
     els.name.value = `${base} edit`;
     els.separate.checked = doc.fromSeparateFiles;
     els.separateWrap.hidden = lanes.length < 2;
 
     els.view.hidden = false;
     renderMixer();
+    renderMaster();
     fit();
     update();
   }
@@ -259,7 +287,7 @@ export function createEditor({ api, getOutputId, onClose }) {
     const xOf = (frame) => frame / spp - scrollPx;
     const total = timelineLength(clips);
     const endX = Math.min(w, xOf(total));
-    const laneH = (h - RULER) / doc.lanes.length;
+    const laneH = (h - RULER - LOUD_H) / doc.lanes.length;
 
     // Selection.
     if (selection) {
@@ -320,6 +348,8 @@ export function createEditor({ api, getOutputId, onClose }) {
       g.fillText(lane.label, 8, top + 16);
     });
 
+    drawLoudness(g, w, h, xOf, total);
+
     // Cut points (thin) and part breaks (bold, labelled).
     g.fillStyle = COLORS.cutMark;
     for (const j of joinPositions(clips)) {
@@ -333,8 +363,8 @@ export function createEditor({ api, getOutputId, onClose }) {
       if (breaks.length && x >= -200 && x <= w) {
         g.fillStyle = COLORS.part;
         if (i > 0) g.fillRect(Math.round(x) - 1, RULER, 2, h - RULER);
-        // Along the bottom, clear of the ruler and the lane names.
-        g.fillText(`Part ${i + 1}`, Math.max(4, x + 6), h - 8);
+        // Along the bottom of the waveforms, clear of the ruler and the lane names.
+        g.fillText(`Part ${i + 1}`, Math.max(4, x + 6), h - LOUD_H - 8);
       }
     });
 
@@ -393,6 +423,8 @@ export function createEditor({ api, getOutputId, onClose }) {
     els.redo.disabled = !redoStack.length;
     els.play.textContent = playing ? "Pause" : selection ? "Play selection" : "Play";
     els.exportBtn.disabled = total === 0;
+    if (measuredFor !== clips) scheduleMeasure();
+    showLoudness();
     draw();
   }
 
@@ -451,11 +483,15 @@ export function createEditor({ api, getOutputId, onClose }) {
       returnTo = 0;
     }
     // Every stage built, so moving any control is heard straight away.
-    const mix = buildMix(c, buffers, doc.fx, c.destination, { full: true, pan: true });
+    // Listening volume sits after everything, so it changes what you hear and nothing else.
+    const listen = c.createGain();
+    listen.gain.value = getVolume();
+    listen.connect(c.destination);
+    const mix = buildMix(c, buffers, doc.fx, listen, { full: true, pan: doc.lanes.length > 1, master: doc.master });
     const when = c.currentTime + 0.03;
     for (const s of mix.sources) s.start(when, from / doc.rate, (end - from) / doc.rate);
     const sources = mix.sources;
-    playing = { sources, mix, from, startedAt: when, end, returnTo };
+    playing = { sources, mix, listen, from, startedAt: when, end, returnTo };
     sources[0].onended = () => {
       if (playing?.sources !== sources) return;
       playing = null;
@@ -468,6 +504,7 @@ export function createEditor({ api, getOutputId, onClose }) {
       playhead = Math.min(playing.end, playing.from + Math.max(0, Math.round((c.currentTime - playing.startedAt) * doc.rate)));
       follow();
       els.pos.textContent = clock(playhead / doc.rate);
+      showShortTermAt(playhead);
       draw();
       raf = requestAnimationFrame(tick);
     };
@@ -499,6 +536,7 @@ export function createEditor({ api, getOutputId, onClose }) {
 
   function fxChanged() {
     if (playing) playing.mix.set(doc.fx);
+    scheduleMeasure();
   }
 
   function slider({ label, min, max, step, value, format, onInput, title }) {
@@ -725,6 +763,203 @@ export function createEditor({ api, getOutputId, onClose }) {
     if (handled) e.preventDefault();
   });
 
+  // ---------- Loudness ----------
+  //
+  // The stereo mix is rendered offline (effects and master included, as it
+  // would export) and measured: integrated LUFS against the target, true
+  // peak, and the short-term curve drawn under the waveforms.
+
+  function scheduleMeasure() {
+    if (!doc) return;
+    clearTimeout(measureTimer);
+    els.measuring.hidden = false;
+    measureTimer = setTimeout(() => void measureNow(), 600);
+  }
+
+  async function measureNow() {
+    if (!doc) return null;
+    const run = ++measureRun;
+    const forClips = clips;
+    const total = timelineLength(clips);
+    if (!total) return null;
+    els.measuring.hidden = false;
+    const chs = await renderThroughEffects(
+      doc.lanes.map((_, i) => i),
+      clips,
+      2,
+      { master: doc.master },
+    );
+    const result = await measure(chs, doc.rate);
+    if (run !== measureRun || !doc) return null; // something changed meanwhile; a newer run is coming
+    loud = result;
+    measuredFor = forClips;
+    els.measuring.hidden = true;
+    showLoudness();
+    draw();
+    return result;
+  }
+
+  const fmt = (v, unit) => (Number.isFinite(v) ? `${v.toFixed(1)} ${unit}` : "—");
+
+  function showLoudness() {
+    if (!doc) return;
+    const t = target();
+    els.masterGain.value = String(doc.master.gainDb);
+    els.masterGainValue.textContent = `${doc.master.gainDb > 0 ? "+" : ""}${doc.master.gainDb.toFixed(1)} dB`;
+    els.limiter.checked = doc.master.limiter;
+    els.normalize.textContent = `Normalize to ${t.lufs} LUFS`;
+    els.normalize.disabled = normalizing || !timelineLength(clips);
+    if (!loud) {
+      els.integrated.textContent = "—";
+      els.delta.textContent = "";
+      els.truePeak.textContent = "—";
+      els.loudest.textContent = "—";
+      els.verdict.textContent = "Measuring…";
+      return;
+    }
+    const d = loud.integrated - t.lufs;
+    els.integrated.textContent = fmt(loud.integrated, "LUFS");
+    const state = !Number.isFinite(d) ? "" : Math.abs(d) <= 1 ? "on" : d > 0 ? "over" : "under";
+    els.integrated.dataset.state = state;
+    els.delta.dataset.state = state;
+    els.delta.textContent = !Number.isFinite(d) ? "" : Math.abs(d) < 0.05 ? "on target" : `${Math.abs(d).toFixed(1)} LU ${d > 0 ? "over" : "under"}`;
+    els.truePeak.textContent = fmt(loud.truePeak, "dBTP");
+    els.truePeak.dataset.state = loud.truePeak > t.peak ? "over" : "on";
+    els.loudest.textContent = fmt(loud.maxShortTerm, "LUFS");
+    const adj = serviceAdjustment(loud.integrated, loud.truePeak, t);
+    els.verdict.textContent = !Number.isFinite(loud.integrated)
+      ? "Too quiet to measure."
+      : Math.abs(adj.change) < 0.1
+        ? `${t.label} will play this as it is.`
+        : adj.change < 0
+          ? `${t.label} will turn this down ${(-adj.change).toFixed(1)} dB, so anything louder than ${t.lufs} LUFS is headroom thrown away.`
+          : adj.limitedByPeak
+            ? `${t.label} can only turn this up ${adj.change.toFixed(1)} dB before its peaks reach ${t.peak} dBTP, so it will sound ${(t.lufs - loud.integrated - adj.change).toFixed(1)} dB quieter than other songs. Use the limiter, or Normalize.`
+            : `${t.label} will turn this up ${adj.change.toFixed(1)} dB.`;
+    if (loud.truePeak > t.peak) els.verdict.textContent += ` Peaks reach ${loud.truePeak.toFixed(1)} dBTP, over ${t.label}'s ${t.peak}: turn on the limiter so they don't distort when encoded.`;
+    showShortTermAt(playhead);
+  }
+
+  /** The short-term loudness around a timeline position, from the last measurement. */
+  function shortTermAt(frame) {
+    if (!loud || measuredFor !== clips) return -Infinity;
+    const i = Math.round(frame / doc.rate / loud.stepSeconds) - loud.shortTermWindowSteps / 2;
+    return loud.shortTerm[Math.max(0, Math.min(loud.shortTerm.length - 1, i))] ?? -Infinity;
+  }
+
+  function showShortTermAt(frame) {
+    els.shortTerm.textContent = fmt(shortTermAt(frame), "LUFS");
+  }
+
+  function masterChanged() {
+    if (playing) playing.mix.setMaster(doc.master);
+    showLoudness();
+    scheduleMeasure();
+  }
+
+  function renderMaster() {
+    showLoudness();
+  }
+
+  /**
+   * Set the master gain so the mix measures at the target. If that would push
+   * peaks past the target's ceiling, turn on the limiter and measure again,
+   * since limiting changes the loudness a little.
+   */
+  async function normalize() {
+    if (!doc || normalizing) return;
+    normalizing = true;
+    clearTimeout(measureTimer);
+    showLoudness();
+    const t = target();
+    try {
+      for (let i = 0; i < 4; i++) {
+        const m = await measureNow();
+        if (!m || !Number.isFinite(m.integrated)) break;
+        const d = t.lufs - m.integrated;
+        if (Math.abs(d) < 0.1 && (!(m.truePeak > t.peak) || doc.master.limiter)) break;
+        doc.master.gainDb = Math.max(-24, Math.min(24, Math.round((doc.master.gainDb + d) * 10) / 10));
+        if (m.truePeak + d > t.peak) {
+          doc.master.limiter = true;
+          doc.master.ceiling = t.peak;
+        }
+        if (playing) playing.mix.setMaster(doc.master);
+        showLoudness();
+      }
+    } finally {
+      normalizing = false;
+      showLoudness();
+    }
+  }
+
+  function drawLoudness(g, w, h, xOf, total) {
+    const top = h - LOUD_H;
+    const yOf = (lufs) => top + 6 + ((LOUD_TOP - Math.max(LOUD_BOTTOM, Math.min(LOUD_TOP, lufs))) / (LOUD_TOP - LOUD_BOTTOM)) * (LOUD_H - 12);
+    g.fillStyle = "#0f1217";
+    g.fillRect(0, top, w, LOUD_H);
+    g.fillStyle = COLORS.line;
+    g.fillRect(0, top, w, 1);
+    const t = target();
+    const ty = yOf(t.lufs);
+
+    if (loud && measuredFor === clips) {
+      const st = loud.shortTerm;
+      const stepFrames = loud.stepSeconds * doc.rate;
+      const centre = (i) => (i + loud.shortTermWindowSteps / 2) * stepFrames;
+      // Only the points on screen (plus one either side).
+      let i0 = Math.max(0, Math.floor(-xOf(0) * spp / stepFrames) - loud.shortTermWindowSteps);
+      let i1 = Math.min(st.length - 1, Math.ceil(((w - xOf(0)) * spp) / stepFrames));
+      i0 = Math.max(0, i0);
+      // Over the target: shaded.
+      g.fillStyle = "rgba(255, 90, 90, 0.22)";
+      for (let i = i0; i <= i1; i++) {
+        if (!(st[i] > t.lufs)) continue;
+        const x0 = xOf(centre(i) - stepFrames / 2);
+        const x1 = xOf(centre(i) + stepFrames / 2);
+        const y = yOf(st[i]);
+        g.fillRect(x0, y, Math.max(1, x1 - x0), ty - y);
+      }
+      // The curve.
+      g.strokeStyle = "#7cc4ff";
+      g.lineWidth = 1.5;
+      g.beginPath();
+      let pen = false;
+      for (let i = i0; i <= i1; i++) {
+        if (!Number.isFinite(st[i]) || st[i] < LOUD_BOTTOM - 10) {
+          pen = false;
+          continue;
+        }
+        const x = xOf(centre(i));
+        const y = yOf(st[i]);
+        if (pen) g.lineTo(x, y);
+        else g.moveTo(x, y);
+        pen = true;
+      }
+      g.stroke();
+      // Integrated, as a faint line.
+      if (Number.isFinite(loud.integrated)) {
+        g.fillStyle = "rgba(124, 196, 255, 0.35)";
+        g.fillRect(0, Math.round(yOf(loud.integrated)), Math.min(w, xOf(total)), 1);
+      }
+    }
+
+    // Target line, dashed, labelled.
+    g.strokeStyle = "rgba(242, 179, 61, 0.9)";
+    g.setLineDash([5, 4]);
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(0, Math.round(ty) + 0.5);
+    g.lineTo(w, Math.round(ty) + 0.5);
+    g.stroke();
+    g.setLineDash([]);
+    g.font = "600 11px 'Segoe UI', sans-serif";
+    g.fillStyle = "rgba(242, 179, 61, 0.95)";
+    g.fillText(`${t.label} ${t.lufs} LUFS`, w - 132, ty - 4);
+    g.fillStyle = COLORS.text;
+    g.font = "11px 'Segoe UI', sans-serif";
+    g.fillText("Loudness (short-term)", 8, top + 14);
+  }
+
   // ---------- Export ----------
 
   /**
@@ -732,7 +967,7 @@ export function createEditor({ api, getOutputId, onClose }) {
    * own, no pan; mute and solo don't apply) or two (the mix, with pan, mute
    * and solo). Reverb rings on past the end of the audio.
    */
-  async function renderThroughEffects(laneIdx, pieceClips, outChannels) {
+  async function renderThroughEffects(laneIdx, pieceClips, outChannels, { master = defaultMaster() } = {}) {
     const datas = render(
       laneIdx.map((i) => doc.lanes[i].data),
       pieceClips,
@@ -749,10 +984,15 @@ export function createEditor({ api, getOutputId, onClose }) {
       return b;
     });
     // Only the stages that do something, so an untouched track comes out bit for bit.
-    const mix = buildMix(ctx, buffers, fxs, ctx.destination, { full: false, pan: mixing });
+    // A single track in a stereo mix plays in both ears at full level (no pan law), as streaming plays a mono song.
+    // The master's gain goes in the graph; its limiter is the look-ahead brickwall (loudness.js), applied after,
+    // which holds true peaks at the ceiling exactly (the live one in playback is close, not exact).
+    const m = mixing ? master : defaultMaster();
+    const mix = buildMix(ctx, buffers, fxs, ctx.destination, { full: false, pan: mixing && laneIdx.length > 1, master: { ...m, limiter: false } });
     for (const s of mix.sources) s.start(0);
     const out = await ctx.startRendering();
-    return Array.from({ length: outChannels }, (_, c) => out.getChannelData(c));
+    const chs = Array.from({ length: outChannels }, (_, c) => out.getChannelData(c));
+    return m.limiter ? limit(chs, doc.rate, m.ceiling) : chs;
   }
 
   async function exportWav() {
@@ -772,7 +1012,8 @@ export function createEditor({ api, getOutputId, onClose }) {
       const written = [];
       for (let p = 0; p < pieces.length; p++) {
         for (const o of outputs) {
-          const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels);
+          // The master (gain, limiter) is for the stereo mix; a track exported on its own keeps its level.
+          const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels, { master: doc.master });
           const body = encodeFrames(chs, bits);
           const head = wavHeader(chs.length, doc.rate, bits, chs[0].length);
           const bytes = new Uint8Array(head.length + body.length);
@@ -811,6 +1052,38 @@ export function createEditor({ api, getOutputId, onClose }) {
   els.zoomOut.addEventListener("click", () => setZoom(spp * 1.6));
   els.fit.addEventListener("click", fit);
   els.exportBtn.addEventListener("click", () => void exportWav());
+  els.target.replaceChildren(
+    ...TARGETS.map((t) => {
+      const o = document.createElement("option");
+      o.value = t.key;
+      o.textContent = `${t.label}: ${t.lufs} LUFS, peaks under ${t.peak} dBTP`;
+      return o;
+    }),
+  );
+  els.target.value = localStorage.getItem(TARGET_KEY) ?? "spotify";
+  els.target.addEventListener("change", () => {
+    localStorage.setItem(TARGET_KEY, els.target.value);
+    if (doc) {
+      doc.master.ceiling = target().peak;
+      masterChanged();
+    }
+    showLoudness();
+    draw();
+  });
+  els.masterGain.addEventListener("input", () => {
+    doc.master.gainDb = Number(els.masterGain.value);
+    masterChanged();
+  });
+  els.masterGain.addEventListener("dblclick", () => {
+    doc.master.gainDb = 0;
+    masterChanged();
+  });
+  els.limiter.addEventListener("change", () => {
+    doc.master.limiter = els.limiter.checked;
+    doc.master.ceiling = target().peak;
+    masterChanged();
+  });
+  els.normalize.addEventListener("click", () => void normalize());
   // Parts only matter once there's a split.
   els.eachPart.addEventListener("change", update);
 
@@ -819,5 +1092,7 @@ export function createEditor({ api, getOutputId, onClose }) {
     isOpen,
     /** The playback device changed in the recorder. */
     outputChanged: () => void applyOutput(),
+    /** The listening volume moved in the recorder. */
+    volumeChanged: () => playing?.listen.gain.setTargetAtTime(getVolume(), ctx.currentTime, 0.02),
   };
 }

@@ -14,7 +14,10 @@ audio interface) to WAV files, and does nothing else.
   one name, one player that plays them together in sync, one Edit, one
   Delete. The files stay separate on disk.
 - Record from one device, play back on another: playback defaults to the
-  system default output, whatever you record from.
+  system default output, whatever you record from, with its own volume
+  (it changes what you hear, never what's recorded or exported). Windows'
+  volume slider only controls Windows' default device, and an interface
+  recording through ASIO may ignore it.
 
 ## Editor
 
@@ -36,6 +39,24 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   and solo), and a file per part if you split. A track with no effects comes
   out bit for bit. Reverb rings on 2.2 s past the end. Cuts get a 4 ms fade
   each side so they don't click.
+
+### Loudness
+
+The editor measures the stereo mix (effects and master included) the way
+streaming services do, ITU-R BS.1770 / EBU R128 (`renderer/loudness.js`):
+integrated LUFS against a target (Spotify −14 LUFS and −1 dBTP by default;
+YouTube, Apple Music, Amazon Music, SoundCloud), true peak (4× oversampled),
+the loudest 3 seconds, and the level at the playhead. Under the waveforms a
+short-term loudness lane shows the song over time against the target line,
+shaded where it runs louder. A sentence says what the service will do: turn
+it down, turn it up, or only as far as its peaks allow.
+
+The master bus has a gain and a limiter. Normalize sets the gain so the mix
+measures at the target, turning the limiter on if peaks would pass the
+ceiling. On export the limiter is a look-ahead brickwall that finds peaks 4×
+oversampled, so true peaks stay at the ceiling; in live playback it's Web
+Audio's compressor, which is close but can overshoot slightly. The master
+applies to the stereo-mix export; a track exported on its own keeps its level.
 
 A take is loaded whole into memory to edit, which is fine for songs; an
 hour-long take needs a few GB.
@@ -85,8 +106,8 @@ Steinberg's ASIO SDK). It's copied from the `sounddevice` 0.5.6 wheel
 Through Windows' shared-mode driver the sample rate is whatever Windows has
 the interface set to (Sound settings, or Focusrite Control).
 
-`wav.test.mjs`, `edit.test.mjs`, `takes.test.mjs` and `effects.test.mjs` run as
-part of the repo's `npm test`.
+`wav.test.mjs`, `edit.test.mjs`, `takes.test.mjs`, `effects.test.mjs` and
+`loudness.test.mjs` run as part of the repo's `npm test`.
 
 Playback devices can stop answering (a Bluetooth speaker asleep or
 reconnected under a new id); switching to one gives up after 2 seconds and

@@ -18,12 +18,12 @@ let nextId = 1;
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 920,
-    height: 820,
-    minWidth: 640,
-    minHeight: 560,
+    width: 1280,
+    height: 860,
+    minWidth: 760,
+    minHeight: 600,
     title: "Recorder",
-    backgroundColor: "#16171a",
+    backgroundColor: "#171b22",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

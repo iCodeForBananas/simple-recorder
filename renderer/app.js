@@ -22,6 +22,8 @@ const els = {
   device: $("#device"),
   rate: $("#rate"),
   output: $("#output"),
+  playVolume: $("#play-volume"),
+  playVolumeValue: $("#play-volume-value"),
   recorderView: $("#recorder-view"),
   deviceInfo: $("#device-info"),
   error: $("#error"),
@@ -53,6 +55,8 @@ const settings = {
   name: "Recording",
   // "" is the system default output, wherever Windows sends sound.
   outputId: "",
+  // Listening level, 0..100. Playback only: never recorded or exported.
+  playVolume: 100,
   ...(() => {
     try {
       return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
@@ -410,10 +414,10 @@ function showDeviceInfo() {
       }),
     );
     els.rate.value = String(rate);
-    els.deviceInfo.textContent = "ASIO · inputs 1 + 2";
+    els.deviceInfo.textContent = "ASIO, inputs 1 and 2";
   } else {
     els.rate.hidden = true;
-    els.deviceInfo.textContent = `${(rate / 1000).toLocaleString()} kHz · ${channelsIn === 1 ? "mono" : `${channelsIn} channels`}`;
+    els.deviceInfo.textContent = `${(rate / 1000).toLocaleString()} kHz, ${channelsIn === 1 ? "mono" : `${channelsIn} channels`}`;
   }
 }
 
@@ -556,6 +560,7 @@ function render() {
     row.classList.toggle("off", !settings.armed[ch]);
   });
   els.record.classList.toggle("on", busy);
+  document.body.classList.toggle("recording", busy);
   els.record.setAttribute("aria-label", busy ? "Stop recording" : "Start recording");
   els.record.disabled = !graph || (!busy && !(a || b));
   els.timer.classList.toggle("on", busy);
@@ -662,7 +667,13 @@ function takeItem(take) {
   }
   parts.push(`${(files.reduce((n, f) => n + f.size, 0) / 1024 / 1024).toFixed(1)} MB`);
   parts.push(new Date(Math.max(...files.map((f) => f.modified))).toLocaleString());
-  meta.textContent = parts.join(" · ");
+  meta.replaceChildren(
+    ...parts.map((p) => {
+      const span = document.createElement("span");
+      span.textContent = p;
+      return span;
+    }),
+  );
 
   li.append(name, edit, show, del, meta);
   if (!busy) li.append(takePlayer(take));
@@ -675,13 +686,27 @@ function takeItem(take) {
 // in sync, through the "Play back on" device. One take plays at a time.
 
 let playCtx = null;
+let playOut = null; // playCtx's volume control, everything plays through it
+
+/** 0..100 on the slider to a gain: 100 is as recorded, on a curve that feels even, 0 silent. */
+function volumeGain(v = settings.playVolume) {
+  return Math.pow(Math.max(0, v) / 100, 2);
+}
 let nowPlaying = null; // { take, sources, startedAt, offset, ui }
 
 async function playbackContext() {
-  if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext({ latencyHint: "playback" });
+  if (!playCtx || playCtx.state === "closed") {
+    playCtx = new AudioContext({ latencyHint: "playback" });
+    playOut = null;
+  }
   const r = await routeContext(playCtx, els.output.value, () => new AudioContext({ latencyHint: "playback" }));
   if (!r.routed) showError(`${els.output.selectedOptions[0]?.textContent ?? "That output"} didn't respond, so this is playing on the system default.`);
-  playCtx = r.ctx;
+  if (r.ctx !== playCtx || !playOut) {
+    playCtx = r.ctx;
+    playOut = playCtx.createGain();
+    playOut.connect(playCtx.destination);
+  }
+  playOut.gain.value = volumeGain();
   await playCtx.resume();
   return playCtx;
 }
@@ -729,7 +754,7 @@ async function playTake(take, ui, from) {
     const s = ctx.createBufferSource();
     s.buffer = b;
     // Separate inputs are mono; play each in both ears so neither sits hard left or right.
-    s.connect(ctx.destination);
+    s.connect(playOut);
     s.start(when, offset, duration - offset);
     return s;
   });
@@ -793,6 +818,7 @@ function takePlayer(take) {
 const editor = createEditor({
   api,
   getOutputId: () => els.output.value,
+  getVolume: () => volumeGain(),
   onClose: () => {
     els.recorderView.hidden = false;
     void refreshTakes();
@@ -850,6 +876,15 @@ els.rate.addEventListener("change", () => {
   settings.asioRate = Number(els.rate.value);
   save();
   void openDevice(settings.deviceId);
+});
+els.playVolume.value = String(settings.playVolume);
+els.playVolumeValue.textContent = `${settings.playVolume}%`;
+els.playVolume.addEventListener("input", () => {
+  settings.playVolume = Number(els.playVolume.value);
+  els.playVolumeValue.textContent = `${settings.playVolume}%`;
+  save();
+  if (playOut) playOut.gain.setTargetAtTime(volumeGain(), playCtx.currentTime, 0.02);
+  editor.volumeChanged();
 });
 els.output.addEventListener("change", () => {
   settings.outputId = els.output.value;
