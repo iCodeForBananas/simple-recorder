@@ -451,3 +451,103 @@ button.primary:hover:not(:disabled) {
 #ed-result.bad {
   color: #ffb3b3;
 }
+
+/* Take player */
+.player {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.player .play {
+  min-width: 72px;
+}
+.player input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.player .time {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 90px;
+}
+.small-label {
+  font-size: 12px;
+}
+
+/* Mixer */
+.editor {
+  height: auto;
+  min-height: 100vh;
+}
+.editor .timeline {
+  flex: none;
+  height: 340px;
+}
+.mixer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.strip {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--sunken);
+}
+.strip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.strip-head b {
+  flex: 1;
+  font-weight: 600;
+}
+.strip-head .toggle {
+  width: 30px;
+  height: 28px;
+  font-weight: 700;
+  background: #2a2d33;
+  color: var(--muted);
+}
+.strip-head .toggle.mute[aria-pressed="true"] {
+  background: var(--red);
+  color: #fff;
+}
+.strip-head .toggle.solo[aria-pressed="true"] {
+  background: var(--accent);
+  color: #111;
+}
+.strip-head .reset {
+  height: 28px;
+}
+.strip-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 18px;
+}
+.fx-control {
+  display: grid;
+  grid-template-columns: 84px 1fr 64px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.fx-control input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.fx-control select {
+  grid-column: 2 / 4;
+  padding: 4px 8px;
+}
+.fx-label {
+  color: var(--muted);
+}
+.fx-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

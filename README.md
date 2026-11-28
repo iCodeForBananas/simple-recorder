@@ -10,7 +10,9 @@ audio interface) to WAV files, and does nothing else.
 - Writes straight to `Music\Recordings` (changeable) while it records, so a
   take of any length uses no memory, and a crash keeps what was recorded.
 - Takes are listed with a player, rename, Edit, Show in folder, and Delete (to
-  the Recycle Bin).
+  the Recycle Bin). Inputs recorded as separate files are listed as one take:
+  one name, one player that plays them together in sync, one Edit, one
+  Delete. The files stay separate on disk.
 - Record from one device, play back on another: playback defaults to the
   system default output, whatever you record from.
 
@@ -23,9 +25,17 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   move along, Ctrl+scroll (or + and −) to zoom.
 - Space plays, or plays the selection. Delete cuts the selection, C crops to
   it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
-- Export writes new WAVs next to the take, never changing it: one file, a file
-  per part, and/or a file per input, as 32-bit float unless you pick otherwise. Cuts get a 4 ms fade each side so they
-  don't click.
+- Each track has a mixer strip: volume, pan, mute and solo, a 3-band EQ
+  (low shelf 120 Hz, mid 1 kHz, high shelf 8 kHz), a compressor (light,
+  medium, heavy) and reverb. Effects play live as you move them, and export
+  renders through the same graph (`renderer/effects.js`), so the file sounds
+  like what you heard.
+- Export writes new WAVs next to the take, never changing it, as 32-bit float
+  unless you pick otherwise: a file per track (each with its own effects; the
+  default for inputs recorded separately) or one stereo mix (with pan, mute
+  and solo), and a file per part if you split. A track with no effects comes
+  out bit for bit. Reverb rings on 2.2 s past the end. Cuts get a 4 ms fade
+  each side so they don't click.
 
 A take is loaded whole into memory to edit, which is fine for songs; an
 hour-long take needs a few GB.
@@ -75,4 +85,9 @@ Steinberg's ASIO SDK). It's copied from the `sounddevice` 0.5.6 wheel
 Through Windows' shared-mode driver the sample rate is whatever Windows has
 the interface set to (Sound settings, or Focusrite Control).
 
-`wav.test.mjs` and `edit.test.mjs` run as part of the repo's `npm test`.
+`wav.test.mjs`, `edit.test.mjs`, `takes.test.mjs` and `effects.test.mjs` run as
+part of the repo's `npm test`.
+
+Playback devices can stop answering (a Bluetooth speaker asleep or
+reconnected under a new id); switching to one gives up after 2 seconds and
+plays on the system default instead (`renderer/output.js`).

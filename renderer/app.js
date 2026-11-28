@@ -6,7 +6,9 @@
 // float samples in blocks; each block is encoded here and streamed to disk by
 // the main process, so a take of any length costs no memory.
 
-import { BIT_DEPTHS, encodeFrames, formatDuration, meterPosition, readWavInfo, safeFileName, timestamp, wavHeader } from "./wav.js";
+import { BIT_DEPTHS, decodeWav, encodeFrames, formatDuration, meterPosition, readWavInfo, safeFileName, timestamp, wavHeader } from "./wav.js";
+import { groupTakes, renamedFiles } from "./takes.js";
+import { routeContext } from "./output.js";
 import { createEditor } from "./editor.js";
 
 const api = window.recorder;
@@ -67,7 +69,6 @@ let graph = null; // see Devices
 let channelsIn = 0;
 let recording = null; // { files: [{ id, channels: [0] | [1] | [0, 1], numChannels }], frames, rate, bits }
 let stopping = false;
-let lastTakes = [];
 const levels = [0, 0];
 const clipped = [false, false];
 
@@ -207,11 +208,6 @@ function listOutputs(all) {
   );
   // A saved output that's been unplugged falls back to the default.
   els.output.value = outputs.some((d) => d.deviceId === settings.outputId) ? settings.outputId : "";
-}
-
-function applyOutput(audio) {
-  const id = els.output.value;
-  if (audio.sinkId !== id) audio.setSinkId(id).catch(() => {});
 }
 
 function capture(deviceId) {
@@ -582,36 +578,52 @@ function render() {
 }
 
 // ---------- Takes ----------
+//
+// One row per take. Inputs recorded as separate files are one take (takes.js):
+// one name, one player that plays them together, one Edit, one Delete. The
+// files stay separate on disk.
 
 async function refreshTakes() {
   if (editor.isOpen()) return;
   const list = await api.listTakes(settings.folder);
-  lastTakes = list;
-  els.noTakes.hidden = list.length > 0;
-  els.takeCount.textContent = list.length ? `(${list.length})` : "";
-  els.takes.replaceChildren(...list.map(takeItem));
+  const takes = groupTakes(list);
+  els.noTakes.hidden = takes.length > 0;
+  els.takeCount.textContent = takes.length ? `(${takes.length})` : "";
+  els.takes.replaceChildren(...takes.map(takeItem));
 }
 
-function takeItem(t) {
+function button(label, className, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = className;
+  b.textContent = label;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function takeItem(take) {
   const li = document.createElement("li");
-  const info = readWavInfo(t.head);
-  const base = t.name.replace(/\.wav$/i, "");
+  const files = take.files;
+  const busy = files.some((f) => f.recording);
+  const infos = files.map((f) => readWavInfo(f.head));
+  const info = infos[0];
 
   const name = document.createElement("input");
   name.type = "text";
   name.className = "take-name";
-  name.value = base;
+  name.value = take.base;
   name.spellcheck = false;
   name.setAttribute("aria-label", "Take name");
-  name.disabled = t.recording;
+  name.disabled = busy;
   const commit = async () => {
     const next = safeFileName(name.value);
-    if (next === base) {
-      name.value = base;
+    if (next === take.base) {
+      name.value = take.base;
       return;
     }
     try {
-      await api.renameTake(t.path, next);
+      const names = renamedFiles(take, next);
+      for (let i = 0; i < files.length; i++) await api.renameTake(files[i].path, names[i]);
     } catch (err) {
       showError(`Couldn't rename: ${err?.message ?? err}`);
     }
@@ -620,60 +632,160 @@ function takeItem(t) {
   name.addEventListener("keydown", (e) => {
     if (e.key === "Enter") name.blur();
     if (e.key === "Escape") {
-      name.value = base;
+      name.value = take.base;
       name.blur();
     }
   });
   name.addEventListener("blur", commit);
 
-  const show = document.createElement("button");
-  show.type = "button";
-  show.className = "secondary";
-  show.textContent = "Show in folder";
-  show.addEventListener("click", () => api.showTake(t.path));
-
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "primary";
-  edit.textContent = "Edit";
-  edit.disabled = t.recording || Boolean(recording);
-  edit.addEventListener("click", () => void openInEditor(t));
-
-  const del = document.createElement("button");
-  del.type = "button";
-  del.className = "danger";
-  del.textContent = "Delete";
-  del.disabled = t.recording;
-  del.title = "Moves the file to the Recycle Bin";
-  del.addEventListener("click", async () => {
-    await api.trashTake(t.path);
+  const edit = button("Edit", "primary", () => void openInEditor(take));
+  edit.disabled = busy || Boolean(recording);
+  const show = button("Show in folder", "secondary", () => api.showTake(files[0].path));
+  const del = button("Delete", "danger", async () => {
+    stopTakePlayback();
+    for (const f of files) await api.trashTake(f.path);
     await refreshTakes();
   });
+  del.disabled = busy;
+  del.title = files.length > 1 ? "Moves all its files to the Recycle Bin" : "Moves the file to the Recycle Bin";
 
   const meta = document.createElement("div");
   meta.className = "meta";
   const parts = [];
-  if (t.recording) parts.push("Recording…");
-  else if (info) parts.push(formatDuration(info.seconds));
+  if (busy) parts.push("Recording…");
+  else if (info) parts.push(formatDuration(Math.min(...infos.filter(Boolean).map((i) => i.seconds))));
+  if (take.inputs) parts.push(`${take.inputs.map((n) => `Input ${n}`).join(" + ")}, separate files`);
+  else if (info) parts.push(info.channels === 1 ? "mono" : info.channels === 2 ? "stereo" : `${info.channels} ch`);
   if (info) {
-    parts.push(info.channels === 1 ? "mono" : info.channels === 2 ? "stereo" : `${info.channels} ch`);
     parts.push(info.bitDepth === 32 ? "32-bit float" : `${info.bitDepth}-bit`);
     parts.push(`${(info.sampleRate / 1000).toLocaleString()} kHz`);
   }
-  parts.push(`${(t.size / 1024 / 1024).toFixed(1)} MB`);
-  parts.push(new Date(t.modified).toLocaleString());
+  parts.push(`${(files.reduce((n, f) => n + f.size, 0) / 1024 / 1024).toFixed(1)} MB`);
+  parts.push(new Date(Math.max(...files.map((f) => f.modified))).toLocaleString());
   meta.textContent = parts.join(" · ");
 
   li.append(name, edit, show, del, meta);
-  if (!t.recording) {
-    const audio = document.createElement("audio");
-    audio.controls = true;
-    audio.preload = "metadata";
-    audio.src = `${t.url}?v=${t.modified}`;
-    applyOutput(audio);
-    li.append(audio);
-  }
+  if (!busy) li.append(takePlayer(take));
   return li;
+}
+
+// ---------- Playing takes ----------
+//
+// Every input of a take, decoded and started on the same clock so they play
+// in sync, through the "Play back on" device. One take plays at a time.
+
+let playCtx = null;
+let nowPlaying = null; // { take, sources, startedAt, offset, ui }
+
+async function playbackContext() {
+  if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext({ latencyHint: "playback" });
+  const r = await routeContext(playCtx, els.output.value, () => new AudioContext({ latencyHint: "playback" }));
+  if (!r.routed) showError(`${els.output.selectedOptions[0]?.textContent ?? "That output"} didn't respond, so this is playing on the system default.`);
+  playCtx = r.ctx;
+  await playCtx.resume();
+  return playCtx;
+}
+
+/** Decoded once per take and kept while it's on screen. */
+const decodedTakes = new WeakMap();
+async function decodeTake(take, ctx) {
+  let buffers = decodedTakes.get(take);
+  if (buffers) return buffers;
+  buffers = [];
+  for (const f of take.files) {
+    const wav = decodeWav(await api.readFile(f.path));
+    const len = wav.channels[0]?.length ?? 0;
+    const buf = ctx.createBuffer(wav.channels.length, Math.max(1, len), wav.sampleRate);
+    wav.channels.forEach((ch, i) => buf.copyToChannel(ch, i));
+    buffers.push(buf);
+  }
+  decodedTakes.set(take, buffers);
+  return buffers;
+}
+
+function stopTakePlayback() {
+  const p = nowPlaying;
+  nowPlaying = null;
+  if (!p) return;
+  for (const s of p.sources) {
+    s.onended = null;
+    try {
+      s.stop();
+    } catch {
+      // Already stopped.
+    }
+  }
+  p.ui.update(p.offset + (playCtx.currentTime - p.startedAt), false);
+}
+
+async function playTake(take, ui, from) {
+  stopTakePlayback();
+  const ctx = await playbackContext();
+  const buffers = await decodeTake(take, ctx);
+  const duration = Math.min(...buffers.map((b) => b.duration));
+  const offset = from >= duration - 0.05 ? 0 : from;
+  const when = ctx.currentTime + 0.05;
+  const sources = buffers.map((b) => {
+    const s = ctx.createBufferSource();
+    s.buffer = b;
+    // Separate inputs are mono; play each in both ears so neither sits hard left or right.
+    s.connect(ctx.destination);
+    s.start(when, offset, duration - offset);
+    return s;
+  });
+  nowPlaying = { take, sources, startedAt: when, offset, ui, duration };
+  sources[0].onended = () => {
+    if (nowPlaying?.sources !== sources) return;
+    nowPlaying = null;
+    ui.update(0, false);
+  };
+  const tick = () => {
+    if (nowPlaying?.sources !== sources) return;
+    ui.update(offset + Math.max(0, ctx.currentTime - when), true);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function takePlayer(take) {
+  const wrap = document.createElement("div");
+  wrap.className = "player";
+  const info = readWavInfo(take.files[0].head);
+  const total = Math.min(...take.files.map((f) => readWavInfo(f.head)?.seconds ?? 0)) || info?.seconds || 0;
+
+  const play = button("Play", "secondary play", () => {
+    if (nowPlaying?.take === take) stopTakePlayback();
+    else void playTake(take, ui, Number(seek.value)).catch((err) => showError(`Couldn't play: ${err?.message ?? err}`));
+  });
+  const seek = document.createElement("input");
+  seek.type = "range";
+  seek.min = "0";
+  seek.max = String(total);
+  seek.step = "0.01";
+  seek.value = "0";
+  seek.setAttribute("aria-label", "Position");
+  const time = document.createElement("span");
+  time.className = "time";
+  const ui = {
+    update(pos, playing) {
+      seek.value = String(Math.min(total, pos));
+      time.textContent = `${formatDuration(pos)} / ${formatDuration(total)}`;
+      play.textContent = playing ? "Pause" : "Play";
+    },
+  };
+  seek.addEventListener("input", () => {
+    if (nowPlaying?.take === take) void playTake(take, ui, Number(seek.value));
+    else ui.update(Number(seek.value), false);
+  });
+  ui.update(0, false);
+  wrap.append(play, seek, time);
+  if (take.files.length > 1) {
+    const label = document.createElement("span");
+    label.className = "muted small-label";
+    label.textContent = `${take.files.length} inputs together`;
+    wrap.append(label);
+  }
+  return wrap;
 }
 
 // ---------- Editor ----------
@@ -687,25 +799,18 @@ const editor = createEditor({
   },
 });
 
-/** A take recorded as separate files opens with its other input alongside. */
-async function openInEditor(t) {
-  const m = t.name.match(/^(.*) - Input (\d+)\.wav$/i);
-  const files = m
-    ? lastTakes
-        .filter((o) => o.name.toLowerCase().startsWith(`${m[1]} - input `.toLowerCase()) && /^.* - Input \d+\.wav$/i.test(o.name) && !o.recording)
-        .sort((a, b) => a.name.localeCompare(b.name))
-    : [t];
-  document.querySelectorAll("#takes audio").forEach((a) => a.pause());
+async function openInEditor(take) {
+  stopTakePlayback();
   showError("");
   try {
     els.recorderView.hidden = true;
     await editor.open(
-      files.map((f) => ({ path: f.path, name: f.name })),
+      take.files.map((f) => ({ path: f.path, name: f.name })),
       settings.folder,
     );
   } catch (err) {
     els.recorderView.hidden = false;
-    showError(`Couldn't open ${t.name}: ${err?.message ?? err}`);
+    showError(`Couldn't open ${take.base}: ${err?.message ?? err}`);
   }
 }
 
@@ -749,7 +854,8 @@ els.rate.addEventListener("change", () => {
 els.output.addEventListener("change", () => {
   settings.outputId = els.output.value;
   save();
-  document.querySelectorAll("#takes audio").forEach(applyOutput);
+  // The next Play goes to the new device.
+  stopTakePlayback();
   editor.outputChanged();
 });
 els.rows.forEach((row, ch) => {

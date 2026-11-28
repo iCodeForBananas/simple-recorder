@@ -7,6 +7,8 @@
 
 import { buildPeaks, breakPositions, crop, cut, joinPositions, parts, rangeMinMax, render, splitAt, timelineLength, wholeClip } from "./edit.js";
 import { BIT_DEPTHS, decodeWav, encodeFrames, safeFileName, wavHeader } from "./wav.js";
+import { COMPRESSORS, EQ_BANDS, buildMix, defaultFx, defaultFxFor, panLabel } from "./effects.js";
+import { routeContext } from "./output.js";
 
 const RULER = 24;
 const PEAK_BUCKET = 256;
@@ -63,6 +65,7 @@ export function createEditor({ api, getOutputId, onClose }) {
     partsWrap: $("#ed-parts-wrap"),
     bits: $("#ed-bits"),
     exportBtn: $("#ed-export"),
+    mixer: $("#ed-mixer"),
     result: $("#ed-result"),
   };
 
@@ -83,7 +86,7 @@ export function createEditor({ api, getOutputId, onClose }) {
   let spp = 1000; // samples per CSS pixel
   let playhead = 0;
   let selection = null; // [a, b] timeline frames, a < b
-  let rendered = null; // { clips, buffer }
+  let rendered = null; // { clips, buffers }: one mono AudioBuffer per track
   let ctx = null;
   let playing = null; // { source, from, startedAt, end, returnTo }
   let raf = 0;
@@ -110,7 +113,7 @@ export function createEditor({ api, getOutputId, onClose }) {
       });
     }
     const base = files.length > 1 ? files[0].name.replace(/ - Input \d+\.wav$/i, "") : files[0].name.replace(/\.wav$/i, "");
-    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1 };
+    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1, fx: defaultFxFor(lanes.length, files.length > 1) };
     clips = wholeClip(frames);
     undoStack = [];
     redoStack = [];
@@ -128,6 +131,7 @@ export function createEditor({ api, getOutputId, onClose }) {
     els.separateWrap.hidden = lanes.length < 2;
 
     els.view.hidden = false;
+    renderMixer();
     fit();
     update();
   }
@@ -402,28 +406,32 @@ export function createEditor({ api, getOutputId, onClose }) {
   }
 
   async function applyOutput() {
-    if (!ctx?.setSinkId) return;
-    const id = getOutputId() || "";
-    try {
-      if (ctx.sinkId !== id) await ctx.setSinkId(id);
-    } catch {
-      // The chosen output went away: fall back to the system default.
-      if (ctx.sinkId !== "") await ctx.setSinkId("");
+    if (!ctx || !doc) return;
+    const before = ctx;
+    const r = await routeContext(ctx, getOutputId() || "", () => new AudioContext({ sampleRate: doc.rate, latencyHint: "playback" }));
+    if (r.ctx !== before) {
+      // The device didn't answer; playing on the system default from here.
+      if (playing) stop();
+      ctx = r.ctx;
     }
   }
 
-  function renderedBuffer(c) {
-    if (rendered?.clips === clips) return rendered.buffer;
+  /** One mono buffer per track, with the edits applied; rebuilt only when the edits change. */
+  function renderedBuffers(c) {
+    if (rendered?.clips === clips) return rendered.buffers;
     const channels = render(
       doc.lanes.map((l) => l.data),
       clips,
       Math.round(FADE_SECONDS * doc.rate),
     );
     const total = channels[0]?.length ?? 0;
-    const buffer = c.createBuffer(Math.max(1, channels.length), Math.max(1, total), doc.rate);
-    channels.forEach((ch, i) => buffer.copyToChannel(ch, i));
-    rendered = { clips, buffer };
-    return buffer;
+    const buffers = channels.map((ch) => {
+      const b = c.createBuffer(1, Math.max(1, total), doc.rate);
+      b.copyToChannel(ch, 0);
+      return b;
+    });
+    rendered = { clips, buffers };
+    return buffers;
   }
 
   async function play() {
@@ -431,7 +439,7 @@ export function createEditor({ api, getOutputId, onClose }) {
     const total = timelineLength(clips);
     if (!total) return;
     const c = await ensureContext();
-    const buffer = renderedBuffer(c);
+    const buffers = renderedBuffers(c);
     let from = playhead;
     let end = total;
     let returnTo = playhead;
@@ -442,14 +450,14 @@ export function createEditor({ api, getOutputId, onClose }) {
       from = 0;
       returnTo = 0;
     }
-    const source = c.createBufferSource();
-    source.buffer = buffer;
-    // A mono take plays in both ears.
-    source.connect(c.destination);
-    source.start(0, from / doc.rate, (end - from) / doc.rate);
-    playing = { source, from, startedAt: c.currentTime, end, returnTo };
-    source.onended = () => {
-      if (playing?.source !== source) return;
+    // Every stage built, so moving any control is heard straight away.
+    const mix = buildMix(c, buffers, doc.fx, c.destination, { full: true, pan: true });
+    const when = c.currentTime + 0.03;
+    for (const s of mix.sources) s.start(when, from / doc.rate, (end - from) / doc.rate);
+    const sources = mix.sources;
+    playing = { sources, mix, from, startedAt: when, end, returnTo };
+    sources[0].onended = () => {
+      if (playing?.sources !== sources) return;
       playing = null;
       playhead = returnTo;
       cancelAnimationFrame(raf);
@@ -457,7 +465,7 @@ export function createEditor({ api, getOutputId, onClose }) {
     };
     const tick = () => {
       if (!playing) return;
-      playhead = Math.min(playing.end, playing.from + Math.round((c.currentTime - playing.startedAt) * doc.rate));
+      playhead = Math.min(playing.end, playing.from + Math.max(0, Math.round((c.currentTime - playing.startedAt) * doc.rate)));
       follow();
       els.pos.textContent = clock(playhead / doc.rate);
       draw();
@@ -473,13 +481,140 @@ export function createEditor({ api, getOutputId, onClose }) {
     const p = playing;
     playing = null;
     cancelAnimationFrame(raf);
-    p.source.onended = null;
-    try {
-      p.source.stop();
-    } catch {
-      // Already stopped.
+    p.sources[0].onended = null;
+    for (const s of p.sources) {
+      try {
+        s.stop();
+      } catch {
+        // Already stopped.
+      }
     }
     update();
+  }
+
+  // ---------- Mixer ----------
+  //
+  // One strip per track. Changes are heard at once while playing, and export
+  // renders through the same effects.
+
+  function fxChanged() {
+    if (playing) playing.mix.set(doc.fx);
+  }
+
+  function slider({ label, min, max, step, value, format, onInput, title }) {
+    const wrap = document.createElement("label");
+    wrap.className = "fx-control";
+    if (title) wrap.title = title;
+    const name = document.createElement("span");
+    name.className = "fx-label";
+    name.textContent = label;
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(value);
+    const out = document.createElement("span");
+    out.className = "fx-value";
+    out.textContent = format(value);
+    input.addEventListener("input", () => {
+      const v = Number(input.value);
+      out.textContent = format(v);
+      onInput(v);
+    });
+    // Double-click a control to put it back to zero.
+    input.addEventListener("dblclick", () => {
+      const v = Math.min(max, Math.max(min, 0));
+      input.value = String(v);
+      out.textContent = format(v);
+      onInput(v);
+    });
+    wrap.append(name, input, out);
+    return wrap;
+  }
+
+  const db = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
+
+  function renderMixer() {
+    els.mixer.replaceChildren(
+      ...doc.lanes.map((lane, i) => {
+        const fx = doc.fx[i];
+        const strip = document.createElement("div");
+        strip.className = "strip";
+
+        const head = document.createElement("div");
+        head.className = "strip-head";
+        const title = document.createElement("b");
+        title.textContent = lane.label;
+        const toggle = (text, key, tip) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = `toggle ${key}`;
+          b.textContent = text;
+          b.title = tip;
+          b.setAttribute("aria-pressed", String(fx[key]));
+          b.addEventListener("click", () => {
+            fx[key] = !fx[key];
+            b.setAttribute("aria-pressed", String(fx[key]));
+            fxChanged();
+          });
+          return b;
+        };
+        const reset = document.createElement("button");
+        reset.type = "button";
+        reset.className = "secondary reset";
+        reset.textContent = "Reset";
+        reset.title = "Put this track's effects back to none";
+        reset.addEventListener("click", () => {
+          doc.fx[i] = defaultFx(defaultFxFor(doc.lanes.length, doc.fromSeparateFiles)[i].pan);
+          renderMixer();
+          fxChanged();
+        });
+        head.append(title, toggle("M", "mute", "Mute (in playback and the mix)"), toggle("S", "solo", "Solo (in playback and the mix)"), reset);
+
+        const controls = document.createElement("div");
+        controls.className = "strip-controls";
+        controls.append(
+          slider({ label: "Volume", min: -24, max: 12, step: 0.5, value: fx.volumeDb, format: db, onInput: (v) => ((fx.volumeDb = v), fxChanged()) }),
+          slider({ label: "Pan", min: -1, max: 1, step: 0.01, value: fx.pan, format: panLabel, onInput: (v) => ((fx.pan = v), fxChanged()), title: "Where the track sits in the stereo mix" }),
+          ...EQ_BANDS.map((b) =>
+            slider({
+              label: `EQ ${b.label}`,
+              min: -12,
+              max: 12,
+              step: 0.5,
+              value: fx.eq[b.key],
+              format: db,
+              onInput: (v) => ((fx.eq[b.key] = v), fxChanged()),
+              title: `${b.type === "peaking" ? "Around" : b.type === "lowshelf" ? "Below" : "Above"} ${b.frequency >= 1000 ? `${b.frequency / 1000} kHz` : `${b.frequency} Hz`}`,
+            }),
+          ),
+          slider({ label: "Reverb", min: 0, max: 100, step: 1, value: fx.reverb, format: (v) => `${v}%`, onInput: (v) => ((fx.reverb = v), fxChanged()) }),
+        );
+        const comp = document.createElement("label");
+        comp.className = "fx-control";
+        const compName = document.createElement("span");
+        compName.className = "fx-label";
+        compName.textContent = "Compressor";
+        const sel = document.createElement("select");
+        for (const [key, c] of Object.entries(COMPRESSORS)) {
+          const o = document.createElement("option");
+          o.value = key;
+          o.textContent = c.label;
+          sel.append(o);
+        }
+        sel.value = fx.comp;
+        sel.addEventListener("change", () => {
+          fx.comp = sel.value;
+          fxChanged();
+        });
+        comp.append(compName, sel);
+        controls.append(comp);
+
+        strip.append(head, controls);
+        return strip;
+      }),
+    );
   }
 
   const togglePlay = () => (playing ? stop() : void play());
@@ -592,6 +727,34 @@ export function createEditor({ api, getOutputId, onClose }) {
 
   // ---------- Export ----------
 
+  /**
+   * Render tracks through their effects, offline. One channel (a track on its
+   * own, no pan; mute and solo don't apply) or two (the mix, with pan, mute
+   * and solo). Reverb rings on past the end of the audio.
+   */
+  async function renderThroughEffects(laneIdx, pieceClips, outChannels) {
+    const datas = render(
+      laneIdx.map((i) => doc.lanes[i].data),
+      pieceClips,
+      Math.round(FADE_SECONDS * doc.rate),
+    );
+    const len = datas[0]?.length ?? 0;
+    const mixing = outChannels === 2;
+    const fxs = laneIdx.map((i) => (mixing ? doc.fx[i] : { ...doc.fx[i], mute: false, solo: false }));
+    const tail = fxs.some((f) => f.reverb > 0) ? Math.round(2.2 * doc.rate) : 0;
+    const ctx = new OfflineAudioContext(outChannels, Math.max(1, len + tail), doc.rate);
+    const buffers = datas.map((d) => {
+      const b = ctx.createBuffer(1, Math.max(1, len), doc.rate);
+      b.copyToChannel(d, 0);
+      return b;
+    });
+    // Only the stages that do something, so an untouched track comes out bit for bit.
+    const mix = buildMix(ctx, buffers, fxs, ctx.destination, { full: false, pan: mixing });
+    for (const s of mix.sources) s.start(0);
+    const out = await ctx.startRendering();
+    return Array.from({ length: outChannels }, (_, c) => out.getChannelData(c));
+  }
+
   async function exportWav() {
     if (!doc) return;
     stop();
@@ -600,28 +763,22 @@ export function createEditor({ api, getOutputId, onClose }) {
     try {
       const bits = Number(els.bits.value);
       const base = safeFileName(els.name.value || `${doc.base} edit`);
-      const fade = Math.round(FADE_SECONDS * doc.rate);
       const pieces = els.eachPart.checked && !els.partsWrap.hidden ? parts(clips) : [clips];
-      // Which lanes go in which file.
-      const groups =
-        doc.lanes.length > 1 && els.separate.checked
-          ? doc.lanes.map((l, i) => ({ suffix: l.label, lanes: [i] }))
-          : [{ suffix: "", lanes: doc.lanes.map((_, i) => i) }];
+      const separate = doc.lanes.length === 1 || els.separate.checked;
+      // Each track on its own (mono, its own effects), or everything as one stereo mix.
+      const outputs = separate
+        ? doc.lanes.map((l, i) => ({ suffix: doc.lanes.length > 1 ? l.label : "", lanes: [i], channels: 1 }))
+        : [{ suffix: "", lanes: doc.lanes.map((_, i) => i), channels: 2 }];
       const written = [];
       for (let p = 0; p < pieces.length; p++) {
-        const channels = render(
-          doc.lanes.map((l) => l.data),
-          pieces[p],
-          fade,
-        );
-        for (const grp of groups) {
-          const chs = grp.lanes.map((i) => channels[i]);
+        for (const o of outputs) {
+          const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels);
           const body = encodeFrames(chs, bits);
           const head = wavHeader(chs.length, doc.rate, bits, chs[0].length);
           const bytes = new Uint8Array(head.length + body.length);
           bytes.set(head);
           bytes.set(body, head.length);
-          const name = [base, pieces.length > 1 ? `Part ${p + 1}` : "", grp.suffix].filter(Boolean).join(" - ");
+          const name = [base, pieces.length > 1 ? `Part ${p + 1}` : "", o.suffix].filter(Boolean).join(" - ");
           written.push(await api.writeFile(doc.folder, name, bytes));
         }
       }

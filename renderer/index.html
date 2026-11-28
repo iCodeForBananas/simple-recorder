@@ -126,13 +126,19 @@
       </p>
 
       <section class="panel">
+        <h2>Tracks</h2>
+        <div id="ed-mixer" class="mixer"></div>
+        <p class="muted small">Effects play live and are applied on export. Double-click a slider to zero it.</p>
+      </section>
+
+      <section class="panel">
         <h2>Export</h2>
         <div class="options">
           <label class="field">
             <span class="muted">Name</span>
             <input id="ed-name" type="text" spellcheck="false" />
           </label>
-          <label class="check" id="ed-sep-wrap"><input id="ed-separate" type="checkbox" /> Separate file for each input</label>
+          <label class="check" id="ed-sep-wrap" title="On: each track as its own mono file, with its effects. Off: one stereo mix, with pan, mute and solo."><input id="ed-separate" type="checkbox" /> Separate file for each track</label>
           <label class="check" id="ed-parts-wrap"><input id="ed-each-part" type="checkbox" checked /> Each part as its own file</label>
           <label class="field">
             <span class="muted">Format</span>
