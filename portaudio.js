@@ -72,6 +72,8 @@ function load() {
     Pa_AbortStream: dll.func("int Pa_AbortStream(PaStream *stream)"),
     Pa_CloseStream: dll.func("int Pa_CloseStream(PaStream *stream)"),
     Pa_ReadStream: dll.func("int Pa_ReadStream(PaStream *stream, _Out_ float *buffer, unsigned long frames)"),
+    Pa_GetStreamInfo: dll.func("const void *Pa_GetStreamInfo(PaStream *stream)"),
+    PaStreamInfo: koffi.struct("PaStreamInfo", { structVersion: "int", inputLatency: "double", outputLatency: "double", sampleRate: "double" }),
   };
   return lib;
 }

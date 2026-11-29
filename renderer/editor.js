@@ -42,7 +42,7 @@ function clock(seconds) {
   return `${m}:${(s - m * 60).toFixed(3).padStart(6, "0")}`;
 }
 
-export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, onClose }) {
+export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, capture, onClose }) {
   const els = {
     view: $("#editor-view"),
     back: $("#ed-back"),
@@ -86,6 +86,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     limiter: $("#ld-limiter"),
     normalize: $("#ld-normalize"),
     mixer: $("#ed-mixer"),
+    addTrack: $("#ed-add-track"),
     result: $("#ed-result"),
   };
 
@@ -121,27 +122,40 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
 
   // ---------- Open / close ----------
 
-  async function open(files, folder) {
+  /**
+   * Open a take: `files` are [{ path, name, role: { kind, n } }] (from
+   * takes.js). A stereo file becomes Input 1 and Input 2, an input file its
+   * input, an added track its track. Lanes shorter than the longest (a track
+   * that runs past the end) are padded with silence.
+   */
+  async function open(files, folder, base) {
     stop();
     els.result.hidden = true;
     const decoded = [];
-    for (const f of files) {
-      const bytes = await api.readFile(f.path);
-      decoded.push({ ...f, wav: decodeWav(bytes) });
-    }
-    const rate = decoded[0].wav.sampleRate;
-    if (decoded.some((d) => d.wav.sampleRate !== rate)) throw new Error("These files have different sample rates");
-    const frames = Math.min(...decoded.flatMap((d) => d.wav.channels.map((c) => c.length)));
+    for (const f of files) decoded.push({ ...f, audio: await decodeAny(await api.readFile(f.path), f.name) });
+    const rate = decoded[0].audio.sampleRate;
+    if (decoded.some((d) => d.audio.sampleRate !== rate)) throw new Error("These files have different sample rates");
+    const frames = Math.max(...decoded.flatMap((d) => d.audio.channels.map((c) => c.length)));
     const lanes = [];
     for (const d of decoded) {
-      d.wav.channels.forEach((data, c) => {
-        const label = decoded.length > 1 ? (d.name.match(/Input \d+/)?.[0] ?? d.name) : d.wav.channels.length === 2 ? `Input ${c + 1}` : "Mono";
-        const trimmed = data.length > frames ? data.subarray(0, frames) : data;
-        lanes.push({ label, data: trimmed, peaks: buildPeaks(trimmed, PEAK_BUCKET) });
+      const role = d.role ?? { kind: "main", n: 0 };
+      d.audio.channels.forEach((data, c) => {
+        const label =
+          role.kind === "track" ? `Track ${role.n}` : role.kind === "input" ? `Input ${role.n}` : d.audio.channels.length === 2 ? `Input ${c + 1}` : "Mono";
+        lanes.push(makeLane(label, padTo(data, frames), role.kind === "track" ? { path: d.path } : {}));
       });
     }
-    const base = files.length > 1 ? files[0].name.replace(/ - Input \d+\.wav$/i, "") : files[0].name.replace(/\.wav$/i, "");
-    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1, fx: defaultFxFor(lanes.length), master: defaultMaster() };
+    const roles = files.map((f) => f.role ?? { kind: "main", n: 0 });
+    doc = {
+      folder,
+      base,
+      rate,
+      lanes,
+      fromSeparateFiles: roles.some((r) => r.kind !== "main"),
+      fx: defaultFxFor(lanes.length),
+      master: defaultMaster(),
+      nextTrack: Math.max(2, ...roles.map((r) => r.n)) + 1,
+    };
     loud = null;
     measuredFor = null;
     clips = wholeClip(frames);
@@ -155,12 +169,13 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     // interface captured, and nothing the edit does can clip it.
     els.bits.value = "32";
     els.title.textContent = base;
-    els.info.textContent = `${lanes.length === 1 ? "Mono" : `${lanes.length} inputs`}, ${(rate / 1000).toLocaleString()} kHz`;
+    showInfo();
     els.name.value = `${base} edit`;
     els.separate.checked = doc.fromSeparateFiles;
     els.separateWrap.hidden = lanes.length < 2;
 
     els.view.hidden = false;
+    sizeTimeline();
     renderMixer();
     renderMaster();
     fit();
@@ -178,6 +193,70 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
   }
 
   const isOpen = () => Boolean(doc);
+
+  /** A lane: what's drawn and played. `track` lanes were added in the editor and live in their own file. */
+  function makeLane(label, data, { path = null, source = "" } = {}) {
+    return { label, data, peaks: buildPeaks(data, PEAK_BUCKET), path, raw: data, nudgeMs: 0, source };
+  }
+
+  function padTo(data, frames) {
+    if (data.length >= frames) return data;
+    const out = new Float32Array(frames);
+    out.set(data);
+    return out;
+  }
+
+  /** WAV is read exactly; anything else (MP3, FLAC, …) through Chromium's decoder, at `rate` if given. */
+  async function decodeAny(bytes, name, rate) {
+    if (/\.wav$/i.test(name ?? "")) {
+      try {
+        const w = decodeWav(bytes);
+        if (!rate || w.sampleRate === rate) return w;
+      } catch {
+        // Not a WAV we read; fall through to the decoder.
+      }
+    }
+    const ac = new OfflineAudioContext(1, 1, rate || mp3SampleRate(bytes) || 44100);
+    const buf = await ac.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    return { sampleRate: buf.sampleRate, channels: Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c)) };
+  }
+
+  /** The sample rate in an MP3's first frame header, so it opens at its own rate. */
+  function mp3SampleRate(bytes) {
+    let i = 0;
+    if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) i = 10 + ((bytes[6] << 21) | (bytes[7] << 14) | (bytes[8] << 7) | bytes[9]);
+    for (; i < Math.min(bytes.length - 4, i + 65536); i++) {
+      if (bytes[i] !== 0xff || (bytes[i + 1] & 0xe0) !== 0xe0) continue;
+      const version = (bytes[i + 1] >> 3) & 3;
+      const idx = (bytes[i + 2] >> 2) & 3;
+      if (idx === 3 || version === 1) continue;
+      const base = [44100, 48000, 32000][idx];
+      return version === 3 ? base : version === 2 ? base / 2 : base / 4;
+    }
+    return 0;
+  }
+
+  function showInfo() {
+    const inputs = doc.lanes.filter((l) => !l.path).length;
+    const added = doc.lanes.length - inputs;
+    els.info.textContent = `${inputs === 1 && !added ? "Mono" : `${doc.lanes.length} tracks`}, ${(doc.rate / 1000).toLocaleString()} kHz`;
+  }
+
+  /** Taller with more tracks, so each keeps a readable height. */
+  function sizeTimeline() {
+    els.scroller.parentElement.style.height = `${Math.max(380, RULER + LOUD_H + doc.lanes.length * 120)}px`;
+  }
+
+  /** Lanes changed (added, removed, nudged): everything built from them is rebuilt. */
+  function lanesChanged() {
+    rendered = null;
+    sizeTimeline();
+    showInfo();
+    els.separateWrap.hidden = doc.lanes.length < 2;
+    renderMixer();
+    scheduleMeasure();
+    update();
+  }
 
   // ---------- Edits ----------
 
@@ -471,7 +550,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     return buffers;
   }
 
-  async function play() {
+  async function play({ noLoop = false } = {}) {
     if (!doc || playing) return;
     const total = timelineLength(clips);
     if (!total) return;
@@ -496,7 +575,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     const mix = buildMix(c, buffers, doc.fx, listen, { full: true, pan: doc.lanes.length > 1, master: doc.master });
     const when = c.currentTime + 0.03;
     // Looping goes round the selection if there is one, otherwise the whole take, until paused.
-    const loop = getLoop();
+    const loop = getLoop() && !noLoop;
     const loopStart = selection ? selection[0] : 0;
     for (const s of mix.sources) {
       if (loop) {
@@ -615,6 +694,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
   }
 
   function renderMixer() {
+    renderAddTrack();
     els.mixer.replaceChildren(
       ...doc.lanes.map((lane, i) => {
         const fx = doc.fx[i];
@@ -643,8 +723,29 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
           chainChanged();
         });
         head.append(title, toggle("M", "mute", "Mute (in playback and the mix)"), toggle("S", "solo", "Solo (in playback and the mix)"), reset);
+        if (lane.path) {
+          title.title = lane.source ? `Added from ${lane.source}; saved as its own file next to the take` : "Recorded in the editor; saved as its own file next to the take";
+          const del = el("button", "secondary reset", "Delete track");
+          del.type = "button";
+          del.title = "Removes this track and moves its file to the Recycle Bin";
+          del.addEventListener("click", () => void deleteTrack(i));
+          head.append(del);
+        }
 
         const basics = el("div", "strip-basics");
+        if (lane.path)
+          basics.append(
+            slider({
+              label: "Nudge",
+              min: -250,
+              max: 250,
+              step: 1,
+              value: lane.nudgeMs,
+              format: (v) => `${v > 0 ? "+" : ""}${v} ms`,
+              onInput: (v) => nudgeTrack(i, v),
+              title: "Moves this track earlier (−) or later (+) to line it up with the others",
+            }),
+          );
         basics.append(
           slider({ label: "Volume", min: -24, max: 12, step: 0.5, value: fx.volumeDb, format: db, onInput: (v) => ((fx.volumeDb = v), fxChanged()) }),
           slider({ label: "Pan", min: -1, max: 1, step: 0.01, value: fx.pan, format: panLabel, onInput: (v) => ((fx.pan = v), fxChanged()), title: "Where the track sits in the stereo mix" }),
@@ -866,6 +967,239 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     else handled = false;
     if (handled) e.preventDefault();
   });
+
+  // ---------- Adding tracks ----------
+  //
+  // Record a new track while the take plays (overdub), or add an audio file.
+  // A new track is saved next to the take as "<take> - Track N.wav" (32-bit
+  // float, mono), so it's grouped with the take from then on.
+
+  let overdub = null; // { ch, n, from, chunks, frames, firstPerf, heardPerf, rate, latency }
+
+  function renderAddTrack() {
+    const box = els.addTrack;
+    const busy = Boolean(overdub);
+    const canRecord = capture.available();
+    box.replaceChildren();
+    const label = el("span", "add-label", "Add a track");
+    const from = document.createElement("select");
+    from.setAttribute("aria-label", "Record the new track from");
+    from.title = "Which input the new track records from";
+    for (const [v, t] of [
+      ["0", "Input 1"],
+      ["1", "Input 2"],
+    ]) {
+      const o = el("option", "", t);
+      o.value = v;
+      from.append(o);
+    }
+    from.value = String(addTrackInput);
+    from.disabled = busy;
+    from.addEventListener("change", () => (addTrackInput = Number(from.value)));
+    const rec = el("button", busy ? "rec-track on" : "rec-track", busy ? "Stop" : "Record");
+    rec.type = "button";
+    rec.disabled = !busy && !canRecord;
+    rec.title = busy
+      ? "Stops recording and adds the new track"
+      : canRecord
+        ? "Plays the take from the playhead and records the chosen input as a new track, in time with it"
+        : "Open an input in the recorder first";
+    rec.addEventListener("click", () => void (busy ? finishOverdub() : startOverdub()));
+    const file = el("button", "secondary", "Add audio file…");
+    file.type = "button";
+    file.disabled = busy;
+    file.title = "Adds a WAV, MP3, FLAC or other audio file as new tracks, starting at the playhead";
+    file.addEventListener("click", () => void importAudio());
+    const status = el("span", "add-status hint", busy ? `Recording Track ${overdub.n} from Input ${overdub.ch + 1}…` : "");
+    box.append(label, from, rec, file, status);
+  }
+  let addTrackInput = 0;
+
+  async function startOverdub() {
+    if (!doc || overdub || !capture.available()) return;
+    stop();
+    const total = timelineLength(clips);
+    const from = selection ? selection[0] : playhead >= total ? 0 : playhead;
+    selection = null;
+    playhead = from;
+    const ch = addTrackInput;
+    overdub = { ch, n: doc.nextTrack, from, chunks: [], frames: 0, firstPerf: Infinity, heardPerf: 0, rate: capture.rate(), latency: capture.inputLatency() };
+    renderAddTrack();
+    const o = overdub;
+    // The first frame captured happened when its block arrived, less the block's length (and the input's latency, below).
+    await capture.start((data, arrived) => {
+      const block = data[ch];
+      o.chunks.push(block.slice());
+      o.frames += block.length;
+      o.firstPerf = Math.min(o.firstPerf, arrived - (o.frames / o.rate) * 1000);
+    });
+    await play({ noLoop: true });
+    if (!playing) {
+      await capture.stop();
+      overdub = null;
+      renderAddTrack();
+      return;
+    }
+    // When the take's first sample reaches the speakers, in performance.now() time.
+    const c = ctx;
+    const ts = c.getOutputTimestamp?.();
+    o.heardPerf =
+      ts && ts.contextTime > 0
+        ? ts.performanceTime + (playing.startedAt - ts.contextTime) * 1000
+        : performance.now() + (playing.startedAt - c.currentTime + (c.outputLatency || 0) + (c.baseLatency || 0)) * 1000;
+    // Recording stops by itself at the end of the take.
+    const src = playing.sources[0];
+    const prev = src.onended;
+    src.onended = () => {
+      prev?.();
+      if (overdub === o) void finishOverdub();
+    };
+  }
+
+  async function finishOverdub() {
+    const o = overdub;
+    if (!o) return;
+    stop();
+    await capture.stop();
+    overdub = null;
+    try {
+      const recorded = concat(o.chunks, o.frames);
+      // Where in the recording the take's first sample was heard: everything before is pre-roll.
+      const capturedStart = o.firstPerf - o.latency * 1000;
+      const offset = Math.round(((o.heardPerf - capturedStart) / 1000) * o.rate);
+      let aligned = offset >= 0 ? recorded.subarray(Math.min(offset, recorded.length)) : concat([new Float32Array(-offset), recorded], recorded.length - offset);
+      if (o.rate !== doc.rate) aligned = await resample(aligned, o.rate, doc.rate);
+      await addTrackAt(aligned, o.from, `Track ${o.n}`, "");
+    } catch (err) {
+      showError(`Couldn't add the track: ${err?.message ?? err}`);
+    }
+    renderAddTrack();
+  }
+
+  function concat(chunks, length) {
+    const out = new Float32Array(length);
+    let p = 0;
+    for (const c of chunks) {
+      out.set(c.subarray(0, Math.max(0, length - p)), p);
+      p += c.length;
+    }
+    return out;
+  }
+
+  async function resample(data, from, to) {
+    const ac = new OfflineAudioContext(1, Math.max(1, Math.round((data.length * to) / from)), to);
+    const b = ac.createBuffer(1, data.length, from);
+    b.copyToChannel(data, 0);
+    const s = ac.createBufferSource();
+    s.buffer = b;
+    s.connect(ac.destination);
+    s.start(0);
+    return (await ac.startRendering()).getChannelData(0);
+  }
+
+  /**
+   * Put audio on a new track starting at timeline position `at`, map it back
+   * through the edits onto the take, save it as the take's next track file,
+   * and add its lane. A track running past the end makes the take longer.
+   */
+  async function addTrackAt(audio, at, label, source) {
+    const n = doc.nextTrack++;
+    let total = timelineLength(clips);
+    const end = at + audio.length;
+    if (end > total) {
+      // Longer than the take: extend every lane with silence, and the edit with it.
+      const extra = end - total;
+      const frames = doc.lanes[0].data.length;
+      for (const l of doc.lanes) {
+        l.raw = padTo(l.raw, frames + extra);
+        l.data = padTo(l.data, frames + extra);
+        l.peaks = buildPeaks(l.data, PEAK_BUCKET);
+      }
+      clips = [...clips, { start: frames, end: frames + extra, breakBefore: false }];
+      total = timelineLength(clips);
+    }
+    const timeline = new Float32Array(total);
+    timeline.set(audio.subarray(0, total - at), at);
+    // Timeline back onto the take's own frames, through the clips.
+    const data = new Float32Array(doc.lanes[0].data.length);
+    let pos = 0;
+    for (const c of clips) {
+      data.set(timeline.subarray(pos, pos + (c.end - c.start)), c.start);
+      pos += c.end - c.start;
+    }
+    const path = await api.writeFile(doc.folder, `${doc.base} - Track ${n}`, wavBytes([data]));
+    doc.lanes.push(makeLane(label || `Track ${n}`, data, { path, source }));
+    doc.fx.push(defaultFx());
+    lanesChanged();
+  }
+
+  function wavBytes(channels) {
+    const body = encodeFrames(channels, 32);
+    const head = wavHeader(channels.length, doc.rate, 32, channels[0].length);
+    const bytes = new Uint8Array(head.length + body.length);
+    bytes.set(head);
+    bytes.set(body, head.length);
+    return bytes;
+  }
+
+  async function importAudio() {
+    const paths = await api.chooseAudio();
+    if (!paths?.length) return;
+    const at = selection ? selection[0] : playhead >= timelineLength(clips) ? 0 : playhead;
+    for (const p of paths) {
+      const name = p.split(/[\\/]/).pop();
+      try {
+        const audio = await decodeAny(await api.readFile(p), name, doc.rate);
+        // A stereo file comes in as two tracks, left and right.
+        for (let c = 0; c < audio.channels.length && c < 2; c++) await addTrackAt(audio.channels[c], at, "", audio.channels.length > 1 ? `${name} (${c ? "right" : "left"})` : name);
+      } catch (err) {
+        showError(`Couldn't add ${name}: ${err?.message ?? err}`);
+      }
+    }
+  }
+
+  /** Slide an added track earlier or later, and save it so it stays put. */
+  const nudgeSave = new Map();
+  function nudgeTrack(i, ms) {
+    const lane = doc.lanes[i];
+    lane.nudgeMs = ms;
+    const shift = Math.round((ms / 1000) * doc.rate);
+    const out = new Float32Array(lane.raw.length);
+    if (shift >= 0) out.set(lane.raw.subarray(0, lane.raw.length - shift), shift);
+    else out.set(lane.raw.subarray(-shift));
+    lane.data = out;
+    lane.peaks = buildPeaks(out, PEAK_BUCKET);
+    rendered = null;
+    if (playing) {
+      const at = playhead;
+      stop();
+      playhead = at;
+      void play();
+    }
+    scheduleMeasure();
+    draw();
+    clearTimeout(nudgeSave.get(lane));
+    nudgeSave.set(
+      lane,
+      setTimeout(() => void api.overwriteTrack(lane.path, wavBytes([lane.data])).catch((err) => showError(`Couldn't save the nudge: ${err?.message ?? err}`)), 500),
+    );
+  }
+
+  async function deleteTrack(i) {
+    const lane = doc.lanes[i];
+    stop();
+    await api.trashTake(lane.path);
+    doc.lanes.splice(i, 1);
+    doc.fx.splice(i, 1);
+    effectsOpen.clear();
+    lanesChanged();
+  }
+
+  function showError(message) {
+    els.result.className = "small bad";
+    els.result.textContent = message;
+    els.result.hidden = false;
+  }
 
   // ---------- Loudness ----------
   //
@@ -1213,6 +1547,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     isOpen,
     /** The playback device changed in the recorder. */
     outputChanged: () => void applyOutput(),
+    /** The recorder's input opened or closed: whether a track can be recorded. */
+    inputChanged: () => doc && !overdub && renderAddTrack(),
     /** Looping was turned on or off in the takes list. */
     loopChanged: () => doc && update(),
     /** The listening volume moved in the recorder. */

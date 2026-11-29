@@ -1250,3 +1250,53 @@ h2[data-pop]::after {
   font-size: 13px;
   color: var(--accent);
 }
+
+/* Adding tracks */
+.add-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+}
+
+.add-label {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.rec-track {
+  padding: 6px 14px;
+  font-weight: 600;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgb(242 84 78 / 0.7);
+}
+
+.rec-track::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--red);
+  vertical-align: 0;
+}
+
+.rec-track.on {
+  background: var(--red);
+  color: #fff;
+}
+
+.rec-track.on::before {
+  border-radius: 2px;
+  background: #fff;
+}
+
+.add-status {
+  margin-left: 4px;
+}

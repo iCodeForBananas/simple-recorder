@@ -294,6 +294,24 @@ app.whenReady().then(() => {
     return target;
   });
 
+  ipcMain.handle("audio:choose", async (e) => {
+    const res = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+      title: "Add audio as new tracks",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        { name: "Audio", extensions: ["wav", "mp3", "flac", "ogg", "m4a", "aac", "aif", "aiff"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    });
+    return res.canceled ? [] : res.filePaths;
+  });
+
+  // Saving a nudged track over itself. Only ever a track the editor added: "<take> - Track N.wav".
+  ipcMain.handle("track:overwrite", (_e, filePath, bytes) => {
+    if (!/ - Track \d+\.wav$/i.test(path.basename(filePath)) || !fs.existsSync(filePath)) throw new Error("Not an added track");
+    fs.writeFileSync(filePath, bytes);
+  });
+
   // To the Recycle Bin, so a delete can be undone from there.
   ipcMain.handle("takes:trash", (_e, filePath) => shell.trashItem(filePath));
 

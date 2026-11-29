@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("recorder", {
   trashTake: (path) => ipcRenderer.invoke("takes:trash", path),
   showTake: (path) => ipcRenderer.invoke("takes:show", path),
   readFile: (path) => ipcRenderer.invoke("file:read", path),
+  chooseAudio: () => ipcRenderer.invoke("audio:choose"),
+  overwriteTrack: (path, bytes) => ipcRenderer.invoke("track:overwrite", path, bytes),
   writeFile: (folder, base, bytes) => ipcRenderer.invoke("file:write", folder, base, bytes),
   asioList: () => ipcRenderer.invoke("asio:list"),
   asioOpen: (opts) => ipcRenderer.invoke("asio:open", opts),

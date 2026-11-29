@@ -236,6 +236,7 @@ function closeGraph() {
   const g = graph;
   graph = null;
   g?.close();
+  editor?.inputChanged();
 }
 
 function showError(message) {
@@ -343,6 +344,16 @@ async function openWindowsDevice(wantedId) {
     },
     // The worklet sends what's left of its block, marked final; that finishes the take.
     stop: () => node.port.postMessage("stop"),
+    // For the editor's new tracks: the same capture, without a take file.
+    startCapture: async () => {
+      await ctx.resume();
+      node.port.postMessage("start");
+    },
+    stopCapture: async () => {
+      node.port.postMessage("stop");
+      await new Promise((r) => setTimeout(r, 120));
+    },
+    inputLatency: (ts.latency ?? 0.01) + ctx.baseLatency,
     close: () => {
       node.port.onmessage = null;
       node.disconnect();
@@ -355,6 +366,7 @@ async function openWindowsDevice(wantedId) {
   els.device.value = settings.deviceId ?? "";
   channelsIn = ts.channelCount ?? 0;
   showDeviceInfo();
+  editor?.inputChanged();
 
   track.onended = () => {
     if (recording) void stopRecording();
@@ -391,11 +403,16 @@ async function openAsio(name) {
     start: async () => {},
     // Blocks arrive already captured, so the take ends with the last one in.
     stop: () => void finishRecording(),
+    startCapture: async () => {},
+    stopCapture: async () => {},
+    // What the driver reports, through PortAudio.
+    inputLatency: info.inputLatency ?? 0.02,
     close: () => {
       api.onAsioBlock(() => {});
       void api.asioClose();
     },
   };
+  editor?.inputChanged();
   settings.deviceId = ASIO + name;
   // The driver can refuse a rate and fall back; record that, unless a newer choice is already waiting.
   if (!openRequest && info.rate !== requested) settings.asioRate = info.rate;
@@ -429,7 +446,12 @@ function showDeviceInfo() {
 
 // ---------- Blocks ----------
 
+/** While the editor records a track, it gets every block too, with the time it arrived. */
+let overdubSink = null;
+let editor = null;
+
 function handleBlock(peaks, data, final) {
+  if (data && overdubSink && data[0].length) overdubSink(data, performance.now());
   for (const ch of [0, 1]) {
     levels[ch] = Math.max(levels[ch], peaks[ch]);
     if (peaks[ch] >= 0.999 && !clipped[ch]) {
@@ -666,6 +688,7 @@ function takeItem(take) {
   if (busy) parts.push("Recording…");
   else if (info) parts.push(formatDuration(Math.min(...infos.filter(Boolean).map((i) => i.seconds))));
   if (take.inputs) parts.push(`${take.inputs.map((n) => `Input ${n}`).join(" + ")}, separate files`);
+  if (take.tracks.length) parts.push(`${take.tracks.length} added track${take.tracks.length > 1 ? "s" : ""}`);
   else if (info) parts.push(info.channels === 1 ? "mono" : info.channels === 2 ? "stereo" : `${info.channels} ch`);
   if (info) {
     parts.push(info.bitDepth === 32 ? "32-bit float" : `${info.bitDepth}-bit`);
@@ -851,11 +874,25 @@ function takePlayer(take) {
 
 // ---------- Editor ----------
 
-const editor = createEditor({
+// `let` and set here: the device code above runs (and asks for it) before this point.
+editor = createEditor({
   api,
   getOutputId: () => els.output.value,
   getVolume: () => volumeGain(),
   getLoop: () => settings.loop,
+  capture: {
+    available: () => Boolean(graph) && !recording,
+    rate: () => graph.rate,
+    inputLatency: () => graph.inputLatency ?? 0.02,
+    start: async (onBlock) => {
+      overdubSink = onBlock;
+      await graph.startCapture();
+    },
+    stop: async () => {
+      await graph?.stopCapture();
+      overdubSink = null;
+    },
+  },
   setLoop: (on) => setLoop(on),
   onClose: () => {
     els.recorderView.hidden = false;
@@ -869,8 +906,9 @@ async function openInEditor(take) {
   try {
     els.recorderView.hidden = true;
     await editor.open(
-      take.files.map((f) => ({ path: f.path, name: f.name })),
+      take.files.map((f, i) => ({ path: f.path, name: f.name, role: take.roles[i] })),
       settings.folder,
+      take.base,
     );
   } catch (err) {
     els.recorderView.hidden = false;

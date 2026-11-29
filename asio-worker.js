@@ -76,7 +76,9 @@ function stream({ id, name, rate, frames }) {
     s = out[0];
     check(pa.Pa_StartStream(s), "Couldn't start the ASIO input");
     opened = true;
-    parentPort.postMessage({ id, result: { name: info.name, rate: useRate, channels, rates } });
+    const sp = pa.Pa_GetStreamInfo(s);
+    const inputLatency = sp ? koffi.decode(sp, pa.PaStreamInfo).inputLatency : null;
+    parentPort.postMessage({ id, result: { name: info.name, rate: useRate, channels, rates, inputLatency } });
 
     const buf = new Float32Array(frames * channels);
     while (Atomics.load(stop, 0) === 0) {
