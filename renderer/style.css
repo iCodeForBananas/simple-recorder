@@ -1038,3 +1038,145 @@ body.recording .brand::before {
 #ed-result button {
   margin-left: 8px;
 }
+
+/* Track basics: volume and pan side by side. */
+.strip-basics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 4px 22px;
+}
+
+/* Effects accordion */
+.fx-accordion {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.fx-accordion summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px 4px;
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}
+
+.fx-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.fx-accordion summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 150ms;
+  margin: 0 4px 0 2px;
+}
+
+.fx-accordion[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.fx-accordion summary:hover::before {
+  border-color: var(--text);
+}
+
+.fx-count {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 10px;
+}
+
+.fx-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 36px 28px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.fx-row.off .fx-name,
+.fx-row.off .fx-amount {
+  color: var(--faint);
+}
+
+.fx-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.fx-amount {
+  text-align: right;
+  font-size: 13px;
+}
+
+/* Wide, flat sliders that fill as the effect goes up. */
+.fx-row input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fx-row input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--raised) var(--fill, 0%));
+}
+
+.fx-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2px solid var(--bg);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+}
+
+.fx-row.off input[type="range"]::-webkit-slider-thumb {
+  background: var(--muted);
+}
+
+.fx-remove {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  background: transparent;
+  color: var(--faint);
+}
+
+.fx-remove:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.fx-empty {
+  margin: 4px 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fx-add {
+  width: 100%;
+  margin-bottom: 4px;
+}

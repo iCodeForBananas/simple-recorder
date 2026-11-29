@@ -28,16 +28,20 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   move along, Ctrl+scroll (or + and −) to zoom.
 - Space plays, or plays the selection. Delete cuts the selection, C crops to
   it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
-- Each track has a mixer strip: volume, pan, mute and solo, a 3-band EQ
-  (low shelf 120 Hz, mid 1 kHz, high shelf 8 kHz), a compressor (light,
-  medium, heavy) and reverb. Effects play live as you move them, and export
+- Each track has volume, pan (both start in the middle), mute and solo, and
+  an Effects accordion: add effects one at a time (low cut, clean up mud,
+  warmth, presence, brightness, air, compressor, saturation, telephone,
+  tremolo, chorus, doubler, slapback, echo, room, plate, hall), each with a
+  wide 0 to 100 slider, or start from a preset chain (vocal, acoustic
+  guitar, electric guitar, bass, lo-fi, big and wide). Effects play live as you move them, and export
   renders through the same graph (`renderer/effects.js`), so the file sounds
   like what you heard.
 - Export writes new WAVs next to the take, never changing it, as 32-bit float
   unless you pick otherwise: a file per track (each with its own effects; the
   default for inputs recorded separately) or one stereo mix (with pan, mute
   and solo), and a file per part if you split. A track with no effects comes
-  out bit for bit. Reverb rings on 2.2 s past the end. Cuts get a 4 ms fade
+  out bit for bit, and so does one whose effects are all at 0. Reverbs and
+  echoes ring on past the end. Cuts get a 4 ms fade
   each side so they don't click.
 
 ### Loudness

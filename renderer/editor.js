@@ -7,7 +7,7 @@
 
 import { buildPeaks, breakPositions, crop, cut, joinPositions, parts, rangeMinMax, render, splitAt, timelineLength, wholeClip } from "./edit.js";
 import { BIT_DEPTHS, decodeWav, encodeFrames, safeFileName, wavHeader } from "./wav.js";
-import { COMPRESSORS, EQ_BANDS, buildMix, defaultFx, defaultFxFor, defaultMaster, panLabel } from "./effects.js";
+import { EFFECTS, PRESETS, buildMix, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 
@@ -539,6 +539,18 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     scheduleMeasure();
   }
 
+  /**
+   * An effect was added or removed: the chain itself is different, so live
+   * playback is rebuilt from where it had got to, and the strips redrawn.
+   */
+  function chainChanged() {
+    const wasPlaying = Boolean(playing);
+    stop();
+    renderMixer();
+    scheduleMeasure();
+    if (wasPlaying) void play();
+  }
+
   function slider({ label, min, max, step, value, format, onInput, title }) {
     const wrap = document.createElement("label");
     wrap.className = "fx-control";
@@ -573,22 +585,28 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
 
   const db = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 
+  /** Which tracks have their effects open; kept while the strips are redrawn. */
+  const effectsOpen = new Set();
+
+  function el(tag, className, text) {
+    const n = document.createElement(tag);
+    if (className) n.className = className;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
   function renderMixer() {
     els.mixer.replaceChildren(
       ...doc.lanes.map((lane, i) => {
         const fx = doc.fx[i];
-        const strip = document.createElement("div");
-        strip.className = "strip";
+        const strip = el("div", "strip");
 
-        const head = document.createElement("div");
-        head.className = "strip-head";
-        const title = document.createElement("b");
-        title.textContent = lane.label;
+        // Top line: name, volume, pan, mute, solo, reset.
+        const head = el("div", "strip-head");
+        const title = el("b", "", lane.label);
         const toggle = (text, key, tip) => {
-          const b = document.createElement("button");
+          const b = el("button", `toggle ${key}`, text);
           b.type = "button";
-          b.className = `toggle ${key}`;
-          b.textContent = text;
           b.title = tip;
           b.setAttribute("aria-pressed", String(fx[key]));
           b.addEventListener("click", () => {
@@ -598,58 +616,112 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
           });
           return b;
         };
-        const reset = document.createElement("button");
+        const reset = el("button", "secondary reset", "Reset");
         reset.type = "button";
-        reset.className = "secondary reset";
-        reset.textContent = "Reset";
-        reset.title = "Put this track's effects back to none";
+        reset.title = "Volume to 0 dB, pan to the middle, and no effects";
         reset.addEventListener("click", () => {
-          doc.fx[i] = defaultFx();
-          renderMixer();
-          fxChanged();
+          doc.fx[i] = { ...defaultFx(), mute: fx.mute, solo: fx.solo };
+          chainChanged();
         });
         head.append(title, toggle("M", "mute", "Mute (in playback and the mix)"), toggle("S", "solo", "Solo (in playback and the mix)"), reset);
 
-        const controls = document.createElement("div");
-        controls.className = "strip-controls";
-        controls.append(
+        const basics = el("div", "strip-basics");
+        basics.append(
           slider({ label: "Volume", min: -24, max: 12, step: 0.5, value: fx.volumeDb, format: db, onInput: (v) => ((fx.volumeDb = v), fxChanged()) }),
           slider({ label: "Pan", min: -1, max: 1, step: 0.01, value: fx.pan, format: panLabel, onInput: (v) => ((fx.pan = v), fxChanged()), title: "Where the track sits in the stereo mix" }),
-          ...EQ_BANDS.map((b) =>
-            slider({
-              label: `EQ ${b.label}`,
-              min: -12,
-              max: 12,
-              step: 0.5,
-              value: fx.eq[b.key],
-              format: db,
-              onInput: (v) => ((fx.eq[b.key] = v), fxChanged()),
-              title: `${b.type === "peaking" ? "Around" : b.type === "lowshelf" ? "Below" : "Above"} ${b.frequency >= 1000 ? `${b.frequency / 1000} kHz` : `${b.frequency} Hz`}`,
-            }),
-          ),
-          slider({ label: "Reverb", min: 0, max: 100, step: 1, value: fx.reverb, format: (v) => `${v}%`, onInput: (v) => ((fx.reverb = v), fxChanged()) }),
         );
-        const comp = document.createElement("label");
-        comp.className = "fx-control";
-        const compName = document.createElement("span");
-        compName.className = "fx-label";
-        compName.textContent = "Compressor";
-        const sel = document.createElement("select");
-        for (const [key, c] of Object.entries(COMPRESSORS)) {
-          const o = document.createElement("option");
-          o.value = key;
-          o.textContent = c.label;
-          sel.append(o);
-        }
-        sel.value = fx.comp;
-        sel.addEventListener("change", () => {
-          fx.comp = sel.value;
-          fxChanged();
-        });
-        comp.append(compName, sel);
-        controls.append(comp);
 
-        strip.append(head, controls);
+        // The effects, folded away until wanted.
+        const details = el("details", "fx-accordion");
+        details.open = effectsOpen.has(i);
+        details.addEventListener("toggle", () => (details.open ? effectsOpen.add(i) : effectsOpen.delete(i)));
+        const summary = el("summary", "", "Effects");
+        const count = el("span", "fx-count");
+        const showCount = () => {
+          const on = fx.effects.filter((e) => e.amount > 0).length;
+          count.textContent = fx.effects.length ? `${on} on${on < fx.effects.length ? `, ${fx.effects.length - on} at 0` : ""}` : "none yet";
+        };
+        showCount();
+        summary.append(count);
+        details.append(summary);
+
+        const list = el("div", "fx-list");
+        for (const e of fx.effects) {
+          const info = EFFECTS[e.type];
+          const row = el("div", "fx-row");
+          row.title = info.hint;
+          const name = el("span", "fx-name", info.label);
+          const input = document.createElement("input");
+          input.type = "range";
+          input.min = "0";
+          input.max = "100";
+          input.step = "1";
+          input.value = String(e.amount);
+          input.setAttribute("aria-label", `${info.label} amount`);
+          const value = el("span", "fx-amount", String(e.amount));
+          const paint = () => {
+            value.textContent = String(e.amount);
+            row.classList.toggle("off", e.amount === 0);
+            input.style.setProperty("--fill", `${e.amount}%`);
+          };
+          input.addEventListener("input", () => {
+            e.amount = Number(input.value);
+            paint();
+            showCount();
+            fxChanged();
+          });
+          const remove = el("button", "fx-remove", "×");
+          remove.type = "button";
+          remove.title = `Remove ${info.label}`;
+          remove.setAttribute("aria-label", `Remove ${info.label}`);
+          remove.addEventListener("click", () => {
+            doc.fx[i] = withoutEffect(fx, e.id);
+            chainChanged();
+          });
+          paint();
+          row.append(name, input, value, remove);
+          list.append(row);
+        }
+        if (!fx.effects.length) list.append(el("p", "fx-empty", "Add an effect, or start from a preset for this kind of track."));
+
+        // Add an effect, or a preset chain.
+        const add = document.createElement("select");
+        add.className = "fx-add";
+        add.setAttribute("aria-label", "Add an effect or a preset");
+        const first = el("option", "", "Add an effect…");
+        first.value = "";
+        add.append(first);
+        const groups = new Map();
+        for (const [key, info] of Object.entries(EFFECTS)) {
+          if (!groups.has(info.group)) {
+            const g = document.createElement("optgroup");
+            g.label = info.group;
+            groups.set(info.group, g);
+            add.append(g);
+          }
+          const o = el("option", "", info.label);
+          o.value = `effect:${key}`;
+          groups.get(info.group).append(o);
+        }
+        const presets = document.createElement("optgroup");
+        presets.label = "Presets (replace this track's effects)";
+        for (const pr of PRESETS) {
+          const o = el("option", "", pr.label);
+          o.value = `preset:${pr.key}`;
+          presets.append(o);
+        }
+        add.append(presets);
+        add.addEventListener("change", () => {
+          const [kind, key] = add.value.split(":");
+          if (kind === "effect") doc.fx[i] = withEffect(fx, key);
+          else if (kind === "preset") doc.fx[i] = withPreset(fx, key);
+          else return;
+          effectsOpen.add(i);
+          chainChanged();
+        });
+
+        details.append(list, add);
+        strip.append(head, basics, details);
         return strip;
       }),
     );
@@ -976,7 +1048,7 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     const len = datas[0]?.length ?? 0;
     const mixing = outChannels === 2;
     const fxs = laneIdx.map((i) => (mixing ? doc.fx[i] : { ...doc.fx[i], mute: false, solo: false }));
-    const tail = fxs.some((f) => f.reverb > 0) ? Math.round(2.2 * doc.rate) : 0;
+    const tail = Math.round(tailSeconds(fxs) * doc.rate);
     const ctx = new OfflineAudioContext(outChannels, Math.max(1, len + tail), doc.rate);
     const buffers = datas.map((d) => {
       const b = ctx.createBuffer(1, Math.max(1, len), doc.rate);
