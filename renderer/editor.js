@@ -98,6 +98,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       return o;
     }),
   );
+  els.bits.append(Object.assign(document.createElement("option"), { value: "mp3", textContent: "MP3 320 kbps" }));
 
   /** @type {null | { folder: string, base: string, rate: number, lanes: { label: string, data: Float32Array, peaks: object }[], fromSeparateFiles: boolean }} */
   let doc = null;
@@ -703,6 +704,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         // Top line: name, volume, pan, mute, solo, reset.
         const head = el("div", "strip-head");
         const title = el("b", "", lane.label);
+        title.title = /^Input/.test(lane.label) ? "Recorded from this input of the interface" : "This track";
         const toggle = (text, key, tip) => {
           const b = el("button", `toggle ${key}`, text);
           b.type = "button";
@@ -747,7 +749,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
             }),
           );
         basics.append(
-          slider({ label: "Volume", min: -24, max: 12, step: 0.5, value: fx.volumeDb, format: db, onInput: (v) => ((fx.volumeDb = v), fxChanged()) }),
+          slider({ label: "Volume", min: -24, max: 12, step: 0.5, value: fx.volumeDb, format: db, onInput: (v) => ((fx.volumeDb = v), fxChanged()), title: "This track's level in the mix" }),
           slider({ label: "Pan", min: -1, max: 1, step: 0.01, value: fx.pan, format: panLabel, onInput: (v) => ((fx.pan = v), fxChanged()), title: "Where the track sits in the stereo mix" }),
         );
 
@@ -756,6 +758,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         details.open = effectsOpen.has(i);
         details.addEventListener("toggle", () => (details.open ? effectsOpen.add(i) : effectsOpen.delete(i)));
         const summary = el("summary", "", "Effects");
+        summary.title = "Shows or hides this track's effects";
         const count = el("span", "fx-count");
         const showCount = () => {
           const on = fx.effects.filter((e) => e.amount > 0).length;
@@ -779,6 +782,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
           input.value = String(e.amount);
           input.setAttribute("aria-label", `${info.label} amount`);
           const value = el("span", "fx-amount", String(e.amount));
+          value.title = "How much of the effect: 0 is off, 100 is full";
           const paint = () => {
             value.textContent = String(e.amount);
             row.classList.toggle("off", e.amount === 0);
@@ -808,6 +812,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         const add = document.createElement("select");
         add.className = "fx-add";
         add.setAttribute("aria-label", "Add an effect or a preset");
+        add.title = "Adds an effect, or a preset chain for this kind of track";
         const first = el("option", "", "Add an effect…");
         first.value = "";
         add.append(first);
@@ -1455,7 +1460,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     els.exportBtn.disabled = true;
     els.result.hidden = true;
     try {
-      const bits = Number(els.bits.value);
+      const mp3 = els.bits.value === "mp3";
+      const bits = mp3 ? 32 : Number(els.bits.value);
       const base = safeFileName(els.name.value || `${doc.base} edit`);
       const pieces = els.eachPart.checked && !els.partsWrap.hidden ? parts(clips) : [clips];
       const separate = doc.lanes.length === 1 || els.separate.checked;
@@ -1468,12 +1474,16 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         for (const o of outputs) {
           // The master (gain, limiter) is for the stereo mix; a track exported on its own keeps its level.
           const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels, { master: doc.master });
+          const name = [base, pieces.length > 1 ? `Part ${p + 1}` : "", o.suffix].filter(Boolean).join(" - ");
+          if (mp3) {
+            written.push(await api.writeMp3({ folder: doc.folder, base: name, channels: chs, rate: doc.rate, kbps: 320 }));
+            continue;
+          }
           const body = encodeFrames(chs, bits);
           const head = wavHeader(chs.length, doc.rate, bits, chs[0].length);
           const bytes = new Uint8Array(head.length + body.length);
           bytes.set(head);
           bytes.set(body, head.length);
-          const name = [base, pieces.length > 1 ? `Part ${p + 1}` : "", o.suffix].filter(Boolean).join(" - ");
           written.push(await api.writeFile(doc.folder, name, bytes));
         }
       }

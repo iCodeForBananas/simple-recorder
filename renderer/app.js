@@ -475,7 +475,9 @@ function handleBlock(peaks, data, final) {
 async function startRecording() {
   if (!graph || recording || stopping || !settings.armed.some(Boolean)) return;
   const rate = graph.rate;
-  const bits = settings.bitDepth;
+  // MP3 records as 24-bit WAV, safe on disk as it goes, and is converted when it stops.
+  const mp3 = settings.bitDepth === "mp3";
+  const bits = mp3 ? 24 : settings.bitDepth;
   const both = settings.armed[0] && settings.armed[1];
   const plan =
     both && !settings.split
@@ -494,7 +496,7 @@ async function startRecording() {
     showError(`Couldn't create the file: ${err?.message ?? err}`);
     return;
   }
-  recording = { files: plan.map((p, i) => ({ ...p, id: opened[i].id })), frames: 0, rate, bits };
+  recording = { files: plan.map((p, i) => ({ ...p, id: opened[i].id })), frames: 0, rate, bits, mp3 };
   for (const ch of [0, 1]) {
     clipped[ch] = false;
     els.rows[ch].querySelector(".clip").classList.remove("on");
@@ -518,10 +520,32 @@ async function finishRecording() {
   if (!r) return;
   recording = null;
   stopping = false;
-  await api.stopTake(r.files.map((f) => f.id));
+  const paths = await api.stopTake(r.files.map((f) => f.id));
   render();
+  if (r.mp3) await convertToMp3(paths);
   await refreshTakes();
 }
+
+/** A finished take's WAV files to 320 kbps MP3; each WAV then goes to the Recycle Bin. */
+async function convertToMp3(paths) {
+  els.hint.textContent = "Converting to MP3…";
+  converting = true;
+  render();
+  try {
+    for (const p of paths) {
+      const wav = decodeWav(await api.readFile(p));
+      const name = p.split(/[\\/]/).pop().replace(/\.wav$/i, "");
+      await api.writeMp3({ folder: settings.folder, base: name, channels: wav.channels, rate: wav.sampleRate, kbps: 320 });
+      await api.trashTake(p);
+    }
+  } catch (err) {
+    showError(`Couldn't make the MP3 (the WAV is kept): ${err?.message ?? err}`);
+  } finally {
+    converting = false;
+    render();
+  }
+}
+let converting = false;
 
 // ---------- Meters ----------
 
@@ -597,6 +621,10 @@ function render() {
   els.split.checked = settings.split;
   els.split.disabled = busy || !(a && b);
   els.bits.disabled = busy;
+  if (converting) {
+    els.record.disabled = true;
+    els.hint.textContent = "Converting to MP3…";
+  }
   els.name.disabled = busy;
   els.chooseFolder.disabled = busy;
   els.folder.textContent = settings.folder;
@@ -647,6 +675,7 @@ function takeItem(take) {
   name.value = take.base;
   name.spellcheck = false;
   name.setAttribute("aria-label", "Take name");
+  name.title = files.length > 1 ? "Click to rename; renames every file of this take" : "Click to rename the file";
   name.disabled = busy;
   const commit = async () => {
     const next = safeFileName(name.value);
@@ -672,8 +701,10 @@ function takeItem(take) {
   name.addEventListener("blur", commit);
 
   const edit = button("Edit", "primary", () => void openInEditor(take));
+  edit.title = "Opens the take to cut, add tracks and effects, check loudness and export";
   edit.disabled = busy || Boolean(recording);
   const show = button("Show in folder", "secondary", () => api.showTake(files[0].path));
+  show.title = "Shows the file in File Explorer";
   const del = button("Delete", "danger", async () => {
     stopTakePlayback();
     for (const f of files) await api.trashTake(f.path);
@@ -684,12 +715,15 @@ function takeItem(take) {
 
   const meta = document.createElement("div");
   meta.className = "meta";
+  meta.title = "Length, tracks, format, size and when it was recorded";
   const parts = [];
   if (busy) parts.push("Recording…");
   else if (info) parts.push(formatDuration(Math.min(...infos.filter(Boolean).map((i) => i.seconds))));
+  else if (isMp3(files[0])) parts.push(`about ${formatDuration(mp3Seconds(files[0]))}`);
   if (take.inputs) parts.push(`${take.inputs.map((n) => `Input ${n}`).join(" + ")}, separate files`);
-  if (take.tracks.length) parts.push(`${take.tracks.length} added track${take.tracks.length > 1 ? "s" : ""}`);
   else if (info) parts.push(info.channels === 1 ? "mono" : info.channels === 2 ? "stereo" : `${info.channels} ch`);
+  if (isMp3(files[0])) parts.push("MP3 320 kbps");
+  if (take.tracks.length) parts.push(`${take.tracks.length} added track${take.tracks.length > 1 ? "s" : ""}`);
   if (info) {
     parts.push(info.bitDepth === 32 ? "32-bit float" : `${info.bitDepth}-bit`);
     parts.push(`${(info.sampleRate / 1000).toLocaleString()} kHz`);
@@ -742,12 +776,21 @@ async function playbackContext() {
 
 /** Decoded once per take and kept while it's on screen. */
 const decodedTakes = new WeakMap();
+const isMp3 = (f) => /\.mp3$/i.test(f.name);
+/** Our MP3s are 320 kbps constant, so the size gives the length. */
+const mp3Seconds = (f) => (f.size * 8) / 320000;
+
 async function decodeTake(take, ctx) {
   let buffers = decodedTakes.get(take);
   if (buffers) return buffers;
   buffers = [];
   for (const f of take.files) {
-    const wav = decodeWav(await api.readFile(f.path));
+    const bytes = await api.readFile(f.path);
+    if (isMp3(f)) {
+      buffers.push(await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)));
+      continue;
+    }
+    const wav = decodeWav(bytes);
     const len = wav.channels[0]?.length ?? 0;
     const buf = ctx.createBuffer(wav.channels.length, Math.max(1, len), wav.sampleRate);
     wav.channels.forEach((ch, i) => buf.copyToChannel(ch, i));
@@ -829,14 +872,16 @@ function takePlayer(take) {
   const wrap = document.createElement("div");
   wrap.className = "player";
   const info = readWavInfo(take.files[0].head);
-  const total = Math.min(...take.files.map((f) => readWavInfo(f.head)?.seconds ?? 0)) || info?.seconds || 0;
+  const total = Math.min(...take.files.map((f) => readWavInfo(f.head)?.seconds ?? (isMp3(f) ? mp3Seconds(f) : 0))) || info?.seconds || 0;
 
   const play = button("Play", "secondary play", () => {
     if (nowPlaying?.take === take) stopTakePlayback();
     else void playTake(take, ui, Number(seek.value)).catch((err) => showError(`Couldn't play: ${err?.message ?? err}`));
   });
+  play.title = take.files.length > 1 ? "Plays every track of the take together" : "Plays the take";
   const seek = document.createElement("input");
   seek.type = "range";
+  seek.title = "Drag to move through the take";
   seek.min = "0";
   seek.max = String(total);
   seek.step = "0.01";
@@ -844,6 +889,7 @@ function takePlayer(take) {
   seek.setAttribute("aria-label", "Position");
   const time = document.createElement("span");
   time.className = "time";
+  time.title = "Position, and the take's length";
   const ui = {
     update(pos, playing) {
       seek.value = String(Math.min(total, pos));
@@ -926,11 +972,12 @@ els.bits.replaceChildren(
     return o;
   }),
 );
+els.bits.append(Object.assign(document.createElement("option"), { value: "mp3", textContent: "MP3 320 kbps" }));
 els.bits.value = String(settings.bitDepth);
 els.name.value = settings.name;
 
 els.bits.addEventListener("change", () => {
-  settings.bitDepth = Number(els.bits.value);
+  settings.bitDepth = els.bits.value === "mp3" ? "mp3" : Number(els.bits.value);
   save();
 });
 els.name.addEventListener("change", () => {

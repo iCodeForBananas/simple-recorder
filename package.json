@@ -17,14 +17,17 @@
       "preload.js",
       "portaudio.js",
       "asio-worker.js",
+      "mp3-worker.mjs",
       "native/**",
       "renderer/**"
     ],
     "asarUnpack": [
       "portaudio.js",
       "asio-worker.js",
+      "mp3-worker.mjs",
       "native/**",
-      "node_modules/koffi/**"
+      "node_modules/koffi/**",
+      "node_modules/@breezystack/lamejs/**"
     ],
     "directories": {
       "output": "dist"
@@ -51,6 +54,7 @@
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "koffi": "^3.3.8"
   }
 }

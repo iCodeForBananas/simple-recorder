@@ -5,8 +5,11 @@ audio interface) to WAV files, and does nothing else.
 
 - Finds the Scarlett on its own and shows a level meter and clip light per input.
 - Big record button, or the space bar.
-- Both inputs to one stereo WAV (Input 1 left, Input 2 right), or a mono WAV
-  each; 16-bit, 24-bit or 32-bit float, at the interface's sample rate.
+- Both inputs to one stereo file (Input 1 left, Input 2 right), or a mono file
+  each; WAV 16-bit, 24-bit or 32-bit float at the interface's sample rate, or
+  MP3 320 kbps (recorded as WAV, converted when it stops; the WAV goes to the
+  Recycle Bin). The editor exports MP3 too (`mp3-worker.mjs`, LAME via
+  @breezystack/lamejs, LGPL-3.0).
 - Writes straight to `Music\Recordings` (changeable) while it records, so a
   take of any length uses no memory, and a crash keeps what was recorded.
 - Takes are listed with a player, rename, Edit, Show in folder, and Delete (to
@@ -76,6 +79,8 @@ applies to the stereo-mix export; a track exported on its own keeps its level.
 
 A take is loaded whole into memory to edit, which is fine for songs; an
 hour-long take needs a few GB.
+
+Hover any control, number or heading for a short note on what it is or does.
 
 ## Run and build
 

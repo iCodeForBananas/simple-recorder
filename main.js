@@ -165,10 +165,21 @@ function serial(fn) {
   return run;
 }
 
-function uniquePath(folder, base) {
-  let candidate = path.join(folder, `${base}.wav`);
-  for (let n = 2; fs.existsSync(candidate); n++) candidate = path.join(folder, `${base} (${n}).wav`);
+function uniquePath(folder, base, ext = ".wav") {
+  let candidate = path.join(folder, `${base}${ext}`);
+  for (let n = 2; fs.existsSync(candidate); n++) candidate = path.join(folder, `${base} (${n})${ext}`);
   return candidate;
+}
+
+/** Encode to MP3 on a worker thread (mp3-worker.mjs): { channels, rate, kbps } → bytes. */
+function encodeMp3(job) {
+  const dir = __dirname.replace(/app\.asar(?!\.unpacked)/, "app.asar.unpacked");
+  return new Promise((resolve, reject) => {
+    const w = new Worker(path.join(dir, "mp3-worker.mjs"), { workerData: job });
+    w.once("message", (m) => (m.error ? reject(new Error(m.error)) : resolve(m.bytes)));
+    w.once("error", reject);
+    w.once("exit", (code) => code !== 0 && reject(new Error(`MP3 encoder stopped (${code})`)));
+  });
 }
 
 function closeFile(id) {
@@ -258,7 +269,7 @@ app.whenReady().then(() => {
   ipcMain.handle("takes:list", (_e, folder) => {
     let names;
     try {
-      names = fs.readdirSync(folder).filter((n) => n.toLowerCase().endsWith(".wav"));
+      names = fs.readdirSync(folder).filter((n) => /\.(wav|mp3)$/i.test(n));
     } catch {
       return [];
     }
@@ -279,7 +290,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("takes:rename", (_e, filePath, newBase) => {
-    const target = uniquePath(path.dirname(filePath), newBase);
+    const target = uniquePath(path.dirname(filePath), newBase, path.extname(filePath));
     fs.renameSync(filePath, target);
     return target;
   });
@@ -310,6 +321,15 @@ app.whenReady().then(() => {
   ipcMain.handle("track:overwrite", (_e, filePath, bytes) => {
     if (!/ - Track \d+\.wav$/i.test(path.basename(filePath)) || !fs.existsSync(filePath)) throw new Error("Not an added track");
     fs.writeFileSync(filePath, bytes);
+  });
+
+  // MP3: a recorded take converted after it stops, or an export.
+  ipcMain.handle("mp3:write", async (_e, { folder, base, channels, rate, kbps = 320 }) => {
+    const bytes = await encodeMp3({ channels, rate, kbps });
+    fs.mkdirSync(folder, { recursive: true });
+    const target = uniquePath(folder, base, ".mp3");
+    fs.writeFileSync(target, bytes, { flag: "wx" });
+    return target;
   });
 
   // To the Recycle Bin, so a delete can be undone from there.
