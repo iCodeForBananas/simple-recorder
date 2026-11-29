@@ -8,6 +8,7 @@
 
 import { BIT_DEPTHS, decodeWav, encodeFrames, formatDuration, meterPosition, readWavInfo, safeFileName, timestamp, wavHeader } from "./wav.js";
 import { groupTakes, renamedFiles } from "./takes.js";
+import { loopPosition } from "./edit.js";
 import { routeContext } from "./output.js";
 import { createEditor } from "./editor.js";
 
@@ -57,6 +58,8 @@ const settings = {
   outputId: "",
   // Listening level, 0..100. Playback only: never recorded or exported.
   playVolume: 100,
+  // Start again from the beginning at the end: takes here and in the editor.
+  loop: false,
   ...(() => {
     try {
       return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
@@ -740,7 +743,24 @@ function stopTakePlayback() {
       // Already stopped.
     }
   }
-  p.ui.update(p.offset + (playCtx.currentTime - p.startedAt), false);
+  p.ui.update(takePosition(p), false);
+}
+
+/** Seconds into the take, going round to the start when looping. */
+function takePosition(p) {
+  const elapsed = Math.max(0, playCtx.currentTime - p.startedAt);
+  return p.loop ? loopPosition(p.offset, elapsed, 0, p.duration) : Math.min(p.duration, p.offset + elapsed);
+}
+
+/** Loop on or off, everywhere; a take that's playing carries on from where it is, the new way. */
+function setLoop(on) {
+  settings.loop = on;
+  save();
+  for (const b of document.querySelectorAll("#takes .loop")) b.setAttribute("aria-pressed", String(on));
+  if (nowPlaying) {
+    const p = nowPlaying;
+    void playTake(p.take, p.ui, takePosition(p));
+  }
 }
 
 async function playTake(take, ui, from) {
@@ -755,10 +775,17 @@ async function playTake(take, ui, from) {
     s.buffer = b;
     // Separate inputs are mono; play each in both ears so neither sits hard left or right.
     s.connect(playOut);
-    s.start(when, offset, duration - offset);
+    if (settings.loop) {
+      s.loop = true;
+      s.loopStart = 0;
+      s.loopEnd = duration;
+      s.start(when, offset);
+    } else {
+      s.start(when, offset, duration - offset);
+    }
     return s;
   });
-  nowPlaying = { take, sources, startedAt: when, offset, ui, duration };
+  nowPlaying = { take, sources, startedAt: when, offset, ui, duration, loop: settings.loop };
   sources[0].onended = () => {
     if (nowPlaying?.sources !== sources) return;
     nowPlaying = null;
@@ -766,7 +793,7 @@ async function playTake(take, ui, from) {
   };
   const tick = () => {
     if (nowPlaying?.sources !== sources) return;
-    ui.update(offset + Math.max(0, ctx.currentTime - when), true);
+    ui.update(takePosition(nowPlaying), true);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -803,7 +830,13 @@ function takePlayer(take) {
     else ui.update(Number(seek.value), false);
   });
   ui.update(0, false);
-  wrap.append(play, seek, time);
+  const loop = button("Loop", "secondary loop", () => {
+    setLoop(!settings.loop);
+    editor.loopChanged();
+  });
+  loop.setAttribute("aria-pressed", String(settings.loop));
+  loop.title = "Start again from the beginning at the end";
+  wrap.append(play, loop, seek, time);
   if (take.files.length > 1) {
     const label = document.createElement("span");
     label.className = "muted small-label";
@@ -819,6 +852,8 @@ const editor = createEditor({
   api,
   getOutputId: () => els.output.value,
   getVolume: () => volumeGain(),
+  getLoop: () => settings.loop,
+  setLoop: (on) => setLoop(on),
   onClose: () => {
     els.recorderView.hidden = false;
     void refreshTakes();

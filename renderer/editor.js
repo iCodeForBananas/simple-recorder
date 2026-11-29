@@ -5,7 +5,7 @@
 // A take recorded as separate files ("… - Input 1.wav", "… - Input 2.wav")
 // opens as one: both lanes, edited together, so they stay in sync.
 
-import { buildPeaks, breakPositions, crop, cut, joinPositions, parts, rangeMinMax, render, splitAt, timelineLength, wholeClip } from "./edit.js";
+import { buildPeaks, breakPositions, crop, cut, joinPositions, loopPosition, parts, rangeMinMax, render, splitAt, timelineLength, wholeClip } from "./edit.js";
 import { BIT_DEPTHS, decodeWav, encodeFrames, safeFileName, wavHeader } from "./wav.js";
 import { EFFECTS, PRESETS, buildMix, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
@@ -41,13 +41,14 @@ function clock(seconds) {
   return `${m}:${(s - m * 60).toFixed(3).padStart(6, "0")}`;
 }
 
-export function createEditor({ api, getOutputId, getVolume, onClose }) {
+export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, onClose }) {
   const els = {
     view: $("#editor-view"),
     back: $("#ed-back"),
     title: $("#ed-title"),
     info: $("#ed-info"),
     play: $("#ed-play"),
+    loop: $("#ed-loop"),
     cut: $("#ed-cut"),
     crop: $("#ed-crop"),
     split: $("#ed-split"),
@@ -422,6 +423,8 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     els.undo.disabled = !undoStack.length;
     els.redo.disabled = !redoStack.length;
     els.play.textContent = playing ? "Pause" : selection ? "Play selection" : "Play";
+    els.loop.setAttribute("aria-pressed", String(getLoop()));
+    els.loop.title = getLoop() ? `Looping ${selection ? "the selection" : "the whole take"} (L)` : "Loop: start again from the beginning at the end (L)";
     els.exportBtn.disabled = total === 0;
     if (measuredFor !== clips) scheduleMeasure();
     showLoudness();
@@ -489,9 +492,21 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     listen.connect(c.destination);
     const mix = buildMix(c, buffers, doc.fx, listen, { full: true, pan: doc.lanes.length > 1, master: doc.master });
     const when = c.currentTime + 0.03;
-    for (const s of mix.sources) s.start(when, from / doc.rate, (end - from) / doc.rate);
+    // Looping goes round the selection if there is one, otherwise the whole take, until paused.
+    const loop = getLoop();
+    const loopStart = selection ? selection[0] : 0;
+    for (const s of mix.sources) {
+      if (loop) {
+        s.loop = true;
+        s.loopStart = loopStart / doc.rate;
+        s.loopEnd = end / doc.rate;
+        s.start(when, from / doc.rate);
+      } else {
+        s.start(when, from / doc.rate, (end - from) / doc.rate);
+      }
+    }
     const sources = mix.sources;
-    playing = { sources, mix, listen, from, startedAt: when, end, returnTo };
+    playing = { sources, mix, listen, from, startedAt: when, end, returnTo, loop, loopStart };
     sources[0].onended = () => {
       if (playing?.sources !== sources) return;
       playing = null;
@@ -501,7 +516,8 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     };
     const tick = () => {
       if (!playing) return;
-      playhead = Math.min(playing.end, playing.from + Math.max(0, Math.round((c.currentTime - playing.startedAt) * doc.rate)));
+      const elapsed = Math.max(0, Math.round((c.currentTime - playing.startedAt) * doc.rate));
+      playhead = playing.loop ? loopPosition(playing.from, elapsed, playing.loopStart, playing.end) : Math.min(playing.end, playing.from + elapsed);
       follow();
       els.pos.textContent = clock(playhead / doc.rate);
       showShortTermAt(playhead);
@@ -729,6 +745,18 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
 
   const togglePlay = () => (playing ? stop() : void play());
 
+  /** Turn looping on or off; if it's playing, carry on from the same spot the new way. */
+  function toggleLoop() {
+    setLoop(!getLoop());
+    if (playing) {
+      const at = playhead;
+      stop();
+      playhead = at;
+      void play();
+    }
+    update();
+  }
+
   // ---------- Mouse ----------
 
   function frameAt(clientX) {
@@ -816,6 +844,7 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     } else if (e.ctrlKey) handled = false;
     else if (key === "c") cropSelection();
     else if (key === "s") splitHere();
+    else if (key === "l") toggleLoop();
     else if (key === "escape") {
       selection = null;
       update();
@@ -1115,6 +1144,7 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
 
   els.back.addEventListener("click", close);
   els.play.addEventListener("click", togglePlay);
+  els.loop.addEventListener("click", toggleLoop);
   els.cut.addEventListener("click", cutSelection);
   els.crop.addEventListener("click", cropSelection);
   els.split.addEventListener("click", splitHere);
@@ -1164,6 +1194,8 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
     isOpen,
     /** The playback device changed in the recorder. */
     outputChanged: () => void applyOutput(),
+    /** Looping was turned on or off in the takes list. */
+    loopChanged: () => doc && update(),
     /** The listening volume moved in the recorder. */
     volumeChanged: () => playing?.listen.gain.setTargetAtTime(getVolume(), ctx.currentTime, 0.02),
   };

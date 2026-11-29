@@ -26,7 +26,8 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
 
 - Click to place the playhead, drag to select, Shift+click to extend. Scroll to
   move along, Ctrl+scroll (or + and −) to zoom.
-- Space plays, or plays the selection. Delete cuts the selection, C crops to
+- Space plays, or plays the selection. Loop (L, or the Loop button on any take)
+  starts again from the beginning at the end, or goes round the selection. Delete cuts the selection, C crops to
   it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
 - Each track has volume, pan (both start in the middle), mute and solo, and
   an Effects accordion: add effects one at a time (low cut, clean up mud,

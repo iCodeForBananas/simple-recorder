@@ -224,3 +224,16 @@ export function rangeMinMax(data, peaks, s0, s1) {
   }
   return [lo, hi];
 }
+
+/**
+ * Where looping playback has got to: it started at `from`, has played
+ * `elapsed` frames, and goes round [loopStart, loopEnd) once it reaches the
+ * end. (Starting before the loop plays into it; it never goes back before
+ * loopStart.)
+ */
+export function loopPosition(from, elapsed, loopStart, loopEnd) {
+  const pos = from + elapsed;
+  const len = loopEnd - loopStart;
+  if (len <= 0 || pos < loopEnd) return pos;
+  return loopStart + ((pos - loopEnd) % len);
+}

@@ -6,6 +6,7 @@ import {
   cut,
   joinAt,
   joinPositions,
+  loopPosition,
   parts,
   rangeMinMax,
   render,
@@ -122,5 +123,20 @@ describe("helpers", () => {
     expect(lo).toBeCloseTo(Math.min(...data), 6);
     expect(hi).toBeCloseTo(Math.max(...data), 6);
     expect(rangeMinMax(data, peaks, 10, 12)).toEqual([data[10], data[11]]);
+  });
+});
+
+describe("loopPosition", () => {
+  it("runs on normally until the end of the loop", () => {
+    expect(loopPosition(100, 50, 0, 1000)).toBe(150);
+  });
+
+  it("wraps to the start, as many times as it takes", () => {
+    expect(loopPosition(900, 150, 0, 1000)).toBe(50);
+    expect(loopPosition(0, 2500, 0, 1000)).toBe(500);
+  });
+
+  it("goes round a selection, not the whole take", () => {
+    expect(loopPosition(200, 350, 200, 500)).toBe(250);
   });
 });
