@@ -87,6 +87,7 @@ Hover any control, number or heading for a short note on what it is or does.
 ```
 npm install
 npm start          # run from source
+npm test           # the unit tests (vitest)
 npm run dist       # dist/Simple Recorder Setup 1.0.0.exe and dist/Simple-Recorder-portable-1.0.0.exe
 ```
 
