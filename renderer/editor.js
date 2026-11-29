@@ -138,7 +138,7 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
       });
     }
     const base = files.length > 1 ? files[0].name.replace(/ - Input \d+\.wav$/i, "") : files[0].name.replace(/\.wav$/i, "");
-    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1, fx: defaultFxFor(lanes.length, files.length > 1), master: defaultMaster() };
+    doc = { folder, base, rate, lanes, fromSeparateFiles: files.length > 1, fx: defaultFxFor(lanes.length), master: defaultMaster() };
     loud = null;
     measuredFor = null;
     clips = wholeClip(frames);
@@ -604,7 +604,7 @@ export function createEditor({ api, getOutputId, getVolume, onClose }) {
         reset.textContent = "Reset";
         reset.title = "Put this track's effects back to none";
         reset.addEventListener("click", () => {
-          doc.fx[i] = defaultFx(defaultFxFor(doc.lanes.length, doc.fromSeparateFiles)[i].pan);
+          doc.fx[i] = defaultFx();
           renderMixer();
           fxChanged();
         });

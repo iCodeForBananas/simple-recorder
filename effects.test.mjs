@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest";
 import { activeStages, audible, dbToGain, defaultFx, defaultFxFor, panLabel } from "./renderer/effects.js";
 
 describe("defaultFxFor", () => {
-  it("keeps a stereo take's inputs left and right", () => {
-    expect(defaultFxFor(2, false).map((f) => f.pan)).toEqual([-1, 1]);
-  });
-
-  it("starts separately recorded inputs in the middle", () => {
-    expect(defaultFxFor(2, true).map((f) => f.pan)).toEqual([0, 0]);
-    expect(defaultFxFor(1, false).map((f) => f.pan)).toEqual([0]);
+  it("starts every track in the middle", () => {
+    expect(defaultFxFor(2).map((f) => f.pan)).toEqual([0, 0]);
+    expect(defaultFxFor(1).map((f) => f.pan)).toEqual([0]);
   });
 });
 

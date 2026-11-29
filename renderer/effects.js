@@ -27,12 +27,8 @@ export function defaultFx(pan = 0) {
   return { volumeDb: 0, pan, mute: false, solo: false, eq: { low: 0, mid: 0, high: 0 }, comp: "off", reverb: 0 };
 }
 
-/**
- * Starting pans: a stereo take keeps Input 1 left and Input 2 right, as it
- * was recorded; inputs recorded as separate files start in the middle.
- */
-export function defaultFxFor(laneCount, fromSeparateFiles) {
-  if (laneCount === 2 && !fromSeparateFiles) return [defaultFx(-1), defaultFx(1)];
+/** Every track starts with nothing applied, panned to the middle, however it was recorded. */
+export function defaultFxFor(laneCount) {
   return Array.from({ length: laneCount }, () => defaultFx(0));
 }
 
