@@ -15,32 +15,59 @@
 
 /** Every effect there is, in the order the "Add effect" list shows them. `tail` is how long it rings after the audio stops. */
 export const EFFECTS = {
-  lowcut: { label: "Low cut", group: "Tone", hint: "Takes out rumble and boom: up to 200 Hz at full" },
-  mud: { label: "Clean up mud", group: "Tone", hint: "Cuts the boxy build-up around 300 Hz" },
-  warmth: { label: "Warmth", group: "Tone", hint: "More body in the lows, softer highs" },
-  presence: { label: "Presence", group: "Tone", hint: "Brings a voice or guitar forward, around 3 kHz" },
-  brightness: { label: "Brightness", group: "Tone", hint: "More top end above 6 kHz" },
-  air: { label: "Air", group: "Tone", hint: "A lift in the very top, above 12 kHz" },
-  compressor: { label: "Compressor", group: "Dynamics", hint: "Evens out loud and quiet; more is firmer and louder" },
-  saturation: { label: "Saturation", group: "Color", hint: "Tape-style drive: from warm to gritty" },
-  telephone: { label: "Telephone", group: "Color", hint: "Thin, band-limited, old-radio sound" },
-  tremolo: { label: "Tremolo", group: "Movement", hint: "Volume pulsing five times a second" },
-  chorus: { label: "Chorus", group: "Movement", hint: "A shimmering second copy, slightly detuned" },
-  doubler: { label: "Doubler", group: "Space", hint: "Sounds like two takes, spread left and right" },
-  slapback: { label: "Slapback", group: "Space", hint: "One quick echo, rockabilly style", tail: 0.6 },
-  echo: { label: "Echo", group: "Space", hint: "Repeating echoes that fade out", tail: 3 },
-  room: { label: "Room", group: "Space", hint: "A small room around the sound", tail: 1.2 },
-  plate: { label: "Plate", group: "Space", hint: "Bright, smooth studio reverb", tail: 2.2 },
-  hall: { label: "Hall", group: "Space", hint: "A big hall with a long tail", tail: 3.5 },
+  // EQ and tone
+  lowcut: { label: "Low cut", group: "EQ & tone", hint: "Removes rumble and boom below 20–200 Hz" },
+  highcut: { label: "High cut", group: "EQ & tone", hint: "Rolls off the top end, from 20 kHz down to 2 kHz" },
+  mud: { label: "Clean up mud", group: "EQ & tone", hint: "Cuts the boxy build-up around 300 Hz" },
+  warmth: { label: "Warmth", group: "EQ & tone", hint: "Adds body in the lows and softens the highs" },
+  presence: { label: "Presence", group: "EQ & tone", hint: "Brings a voice or guitar forward, around 3 kHz" },
+  brightness: { label: "Brightness", group: "EQ & tone", hint: "Adds top end above 6 kHz" },
+  air: { label: "Air", group: "EQ & tone", hint: "Lifts the very top, above 12 kHz" },
+  // Dynamics
+  compressor: { label: "Compressor", group: "Dynamics", hint: "Evens out loud and quiet parts; more is firmer and louder" },
+  parallel: { label: "Parallel compression", group: "Dynamics", hint: "Blends in a squashed copy: punch and density, transients kept" },
+  limiter: { label: "Limiter", group: "Dynamics", hint: "Caps the peaks hard and raises the level" },
+  gate: { label: "Noise gate", group: "Dynamics", hint: "Silences hiss and bleed between phrases; more closes at a higher level" },
+  deesser: { label: "De-esser", group: "Dynamics", hint: "Tames harsh S and T sounds in vocals" },
+  // Drive and colour
+  tape: { label: "Tape", group: "Drive & color", hint: "Gentle tape warmth: soft saturation, rounder top" },
+  saturation: { label: "Saturation", group: "Drive & color", hint: "Harmonic drive, from warm to gritty" },
+  overdrive: { label: "Overdrive", group: "Drive & color", hint: "Amp-style crunch" },
+  distortion: { label: "Distortion", group: "Drive & color", hint: "Heavy, fuzzy clipping" },
+  bitcrusher: { label: "Bitcrusher", group: "Drive & color", hint: "Lo-fi digital grit: fewer bits, lower sample rate" },
+  telephone: { label: "Telephone", group: "Drive & color", hint: "Thin, band-limited, old-radio sound" },
+  // Modulation
+  chorus: { label: "Chorus", group: "Modulation", hint: "Shimmering, slightly detuned second copy" },
+  flanger: { label: "Flanger", group: "Modulation", hint: "Sweeping jet-plane whoosh" },
+  phaser: { label: "Phaser", group: "Modulation", hint: "Swirling, sweeping notches" },
+  vibrato: { label: "Vibrato", group: "Modulation", hint: "Wobbles the pitch up and down" },
+  tremolo: { label: "Tremolo", group: "Modulation", hint: "Pulses the volume five times a second" },
+  autopan: { label: "Auto-pan", group: "Modulation", hint: "Moves the sound left and right" },
+  // Delay
+  doubler: { label: "Doubler", group: "Delay", hint: "Sounds like two takes, spread left and right" },
+  slapback: { label: "Slapback delay", group: "Delay", hint: "One quick echo, rockabilly style", tail: 0.6 },
+  echo: { label: "Echo", group: "Delay", hint: "Repeating echoes that fade out", tail: 3 },
+  pingpong: { label: "Ping-pong delay", group: "Delay", hint: "Echoes bouncing between left and right", tail: 3 },
+  tapeecho: { label: "Tape echo", group: "Delay", hint: "Warm, darkening, slightly gritty repeats", tail: 3.5 },
+  // Reverb
+  room: { label: "Room reverb", group: "Reverb", hint: "A small room around the sound", tail: 1.2 },
+  plate: { label: "Plate reverb", group: "Reverb", hint: "Bright, smooth studio reverb, classic on vocals", tail: 2.2 },
+  hall: { label: "Hall reverb", group: "Reverb", hint: "A concert hall with a long tail", tail: 3.5 },
+  spring: { label: "Spring reverb", group: "Reverb", hint: "The twangy reverb in guitar amps", tail: 2 },
+  cathedral: { label: "Cathedral reverb", group: "Reverb", hint: "Huge, dark, very long tail", tail: 6.5 },
 };
 
 /** Whole chains for a kind of track; choosing one replaces the track's effects. Amounts are 0..100. */
 export const PRESETS = [
-  { key: "vocal", label: "Vocal", effects: [["lowcut", 40], ["mud", 30], ["presence", 40], ["compressor", 50], ["air", 25], ["plate", 25]] },
-  { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["brightness", 30], ["compressor", 30], ["room", 25]] },
-  { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["presence", 30], ["saturation", 30], ["slapback", 25], ["room", 15]] },
-  { key: "bass", label: "Bass", effects: [["compressor", 60], ["warmth", 45], ["saturation", 15]] },
-  { key: "lofi", label: "Lo-fi", effects: [["telephone", 70], ["saturation", 40], ["room", 20]] },
+  { key: "vocal", label: "Lead vocal", effects: [["lowcut", 40], ["mud", 30], ["deesser", 40], ["compressor", 50], ["presence", 40], ["air", 25], ["plate", 25]] },
+  { key: "backing", label: "Backing vocals", effects: [["lowcut", 50], ["deesser", 40], ["compressor", 45], ["highcut", 20], ["doubler", 40], ["hall", 35]] },
+  { key: "rap", label: "Rap vocal", effects: [["lowcut", 45], ["gate", 20], ["deesser", 35], ["compressor", 65], ["presence", 45], ["slapback", 15], ["room", 10]] },
+  { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["compressor", 30], ["brightness", 30], ["room", 25]] },
+  { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["overdrive", 35], ["presence", 30], ["slapback", 20], ["spring", 20]] },
+  { key: "bass", label: "Bass", effects: [["highcut", 30], ["compressor", 60], ["warmth", 45], ["tape", 30]] },
+  { key: "piano", label: "Piano / keys", effects: [["lowcut", 20], ["mud", 25], ["compressor", 25], ["brightness", 15], ["hall", 25]] },
+  { key: "lofi", label: "Lo-fi", effects: [["highcut", 45], ["bitcrusher", 25], ["tape", 50], ["telephone", 30], ["room", 20]] },
+  { key: "ambient", label: "Ambient wash", effects: [["chorus", 30], ["tapeecho", 30], ["cathedral", 45]] },
   { key: "wide", label: "Big and wide", effects: [["doubler", 50], ["chorus", 20], ["hall", 35]] },
 ];
 
@@ -102,6 +129,132 @@ export function panLabel(pan) {
 
 // ---------- Graph ----------
 
+/**
+ * Gate, de-esser and bitcrusher need sample-by-sample work Web Audio has no
+ * node for, so they're AudioWorklet processors. Each has an `amount` (0..1);
+ * at 0 the sound passes through untouched.
+ */
+const WORKLET = `
+const db = (v) => Math.pow(10, v / 20);
+class Gate extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
+  constructor() { super(); this.env = 0; this.g = 1; }
+  process([input], [output], { amount }) {
+    const a = amount[0];
+    const thr = a === 0 ? 0 : db(-75 + 45 * a); // −75 dB at the lightest, −30 dB at full
+    const atk = Math.exp(-1 / (0.002 * sampleRate)), rel = Math.exp(-1 / (0.12 * sampleRate));
+    const n = input[0] ? input[0].length : 0;
+    for (let i = 0; i < n; i++) {
+      let p = 0;
+      for (const ch of input) { const v = Math.abs(ch[i]); if (v > p) p = v; }
+      this.env = Math.max(p, this.env * 0.9995);
+      const target = a === 0 || this.env > thr ? 1 : 0.001;
+      this.g = target > this.g ? target + (this.g - target) * atk : target + (this.g - target) * rel;
+      for (let c = 0; c < output.length; c++) output[c][i] = (input[c] ? input[c][i] : 0) * (a === 0 ? 1 : this.g);
+    }
+    return true;
+  }
+}
+class DeEsser extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
+  constructor() { super(); this.prev = 0; this.hp = 0; this.env = 0; this.g = 1; }
+  process([input], [output], { amount }) {
+    const a = amount[0];
+    const thr = db(-18 - 22 * a);
+    const k = Math.exp(-2 * Math.PI * 5500 / sampleRate);
+    const rel = Math.exp(-1 / (0.06 * sampleRate));
+    const n = input[0] ? input[0].length : 0;
+    for (let i = 0; i < n; i++) {
+      // The sibilance detector: a one-pole high-pass around 5.5 kHz on the first channel.
+      const x = input[0][i];
+      this.hp = k * (this.hp + x - this.prev);
+      this.prev = x;
+      const v = Math.abs(this.hp);
+      this.env = v > this.env ? v : this.env * rel;
+      const want = a === 0 || this.env <= thr ? 1 : Math.pow(thr / this.env, 0.6 + 0.3 * a);
+      this.g = want < this.g ? want : this.g + (want - this.g) * 0.002;
+      for (let c = 0; c < output.length; c++) output[c][i] = (input[c] ? input[c][i] : 0) * (a === 0 ? 1 : this.g);
+    }
+    return true;
+  }
+}
+class Bitcrusher extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
+  constructor() { super(); this.hold = []; this.count = 0; }
+  process([input], [output], { amount }) {
+    const a = amount[0];
+    const steps = Math.pow(2, 16 - 12 * a) / 2; // 16 bits down to 4
+    const every = 1 + Math.floor(a * 15); // keep every Nth sample
+    const n = input[0] ? input[0].length : 0;
+    for (let i = 0; i < n; i++) {
+      if (this.count++ % every === 0) for (let c = 0; c < input.length; c++) this.hold[c] = Math.round(input[c][i] * steps) / steps;
+      for (let c = 0; c < output.length; c++) output[c][i] = a === 0 ? (input[c] ? input[c][i] : 0) : (this.hold[c] ?? 0);
+    }
+    return true;
+  }
+}
+registerProcessor("fx-gate", Gate);
+registerProcessor("fx-deesser", DeEsser);
+registerProcessor("fx-bitcrusher", Bitcrusher);
+`;
+
+const prepared = new WeakSet();
+/** Load the effects' worklet into a context (live or offline) once; call before buildMix. */
+export async function prepareEffects(ctx) {
+  if (prepared.has(ctx)) return;
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+  try {
+    await ctx.audioWorklet.addModule(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  prepared.add(ctx);
+}
+
+/** A worklet effect: { input, output, set } around one AudioWorkletNode with an `amount` param. */
+function workletEffect(ctx, name) {
+  const node = new AudioWorkletNode(ctx, name, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
+  return { input: node, output: node, set: (a, to) => to(node.parameters.get("amount"), a) };
+}
+
+/** A soft-clipping drive stage with a dry/wet blend: { input, output, set } where `drive(a)`, `tone` shapes it. */
+function driveEffect(ctx, k, { drive, wet, toneHz }) {
+  const input = ctx.createGain();
+  const output = ctx.createGain();
+  const dry = ctx.createGain();
+  const pre = ctx.createGain();
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = driveCurve(k);
+  shaper.oversample = "4x";
+  const tone = filter(ctx, "lowpass", toneHz, 0.7);
+  const level = ctx.createGain();
+  input.connect(dry).connect(output);
+  input.connect(pre).connect(shaper).connect(tone).connect(level).connect(output);
+  return {
+    input,
+    output,
+    set: (a, to) => {
+      const d = drive(a);
+      to(pre.gain, d);
+      // Driven hard, the clipper's output sits near full scale whatever goes in; bring it back to about the dry level.
+      to(level.gain, wet(a) * Math.max(0.35, Math.min(1, 1 / d)));
+      to(dry.gain, 1 - wet(a));
+    },
+  };
+}
+
+/** An LFO wired into a parameter: rate in Hz, depth in the parameter's units. */
+function lfo(ctx, param, rate, depth, type = "sine") {
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.value = rate;
+  const g = ctx.createGain();
+  g.gain.value = depth;
+  o.connect(g).connect(param);
+  o.start(0);
+  return g;
+}
+
 /** A reverb's impulse: stereo decaying noise, the same every time so exports are repeatable. */
 function impulse(ctx, seconds, decay, predelay = 0, bright = false) {
   const len = Math.round(ctx.sampleRate * seconds);
@@ -122,6 +275,30 @@ function impulse(ctx, seconds, decay, predelay = 0, bright = false) {
       // A darker tail is low-passed noise; a plate keeps its highs.
       const v = bright ? n : (prev = prev * 0.6 + n * 0.4);
       d[pre + i] = v * Math.pow(1 - i / len, decay);
+    }
+  }
+  return buf;
+}
+
+/** A spring tank: bright decaying noise with a fast flutter and a few "boing" repeats. */
+function springImpulse(ctx) {
+  const seconds = 2;
+  const len = Math.round(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  let seed = 0x2545f491;
+  const rand = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return ((seed >>> 0) / 4294967296) * 2 - 1;
+  };
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      const flutter = 0.6 + 0.4 * Math.sin(2 * Math.PI * 37 * t + c);
+      const boing = 1 + 0.8 * Math.exp(-((t % 0.09) * 60));
+      d[i] = rand() * flutter * boing * Math.pow(1 - i / len, 3.5);
     }
   }
   return buf;
@@ -345,6 +522,172 @@ function buildEffect(ctx, type) {
           return conv;
         },
         (a) => (type === "room" ? 0.9 : 0.7) * a,
+      );
+    }
+    case "highcut": {
+      const f = filter(ctx, "lowpass", 20000, 0.707);
+      return { input: f, output: f, set: (a, to) => to(f.frequency, 20000 * Math.pow(0.1, a)) };
+    }
+    case "parallel": {
+      const p = parallel(
+        ctx,
+        (inp) => {
+          const c = ctx.createDynamicsCompressor();
+          c.threshold.value = -42;
+          c.ratio.value = 12;
+          c.knee.value = 4;
+          c.attack.value = 0.002;
+          c.release.value = 0.12;
+          const makeup = ctx.createGain();
+          makeup.gain.value = dbToGain(14);
+          inp.connect(c).connect(makeup);
+          return makeup;
+        },
+        (a) => 0.7 * a,
+      );
+      return p;
+    }
+    case "limiter": {
+      const c = ctx.createDynamicsCompressor();
+      const makeup = ctx.createGain();
+      c.connect(makeup);
+      c.knee.value = 0;
+      c.ratio.value = 20;
+      c.attack.value = 0.001;
+      c.release.value = 0.06;
+      return {
+        input: c,
+        output: makeup,
+        set: (a, to) => {
+          to(c.threshold, a === 0 ? 0 : -1 - 14 * a);
+          to(c.ratio, a === 0 ? 1 : 20);
+          // No make-up of our own: Chromium's compressor already adds make-up gain for what it takes off.
+          to(makeup.gain, 1);
+        },
+      };
+    }
+    case "gate":
+      return workletEffect(ctx, "fx-gate");
+    case "deesser":
+      return workletEffect(ctx, "fx-deesser");
+    case "bitcrusher":
+      return workletEffect(ctx, "fx-bitcrusher");
+    case "tape": {
+      const d = driveEffect(ctx, 1.5, { drive: (a) => 0.6 + 1.4 * a, wet: (a) => a, toneHz: 11000 });
+      const lo = filter(ctx, "lowshelf", 120);
+      d.output.connect(lo);
+      const set = d.set;
+      return { input: d.input, output: lo, set: (a, to) => (set(a, to), to(lo.gain, 2 * a)) };
+    }
+    case "overdrive":
+      return driveEffect(ctx, 5, { drive: (a) => 1 + 6 * a, wet: (a) => Math.min(1, a * 1.3), toneHz: 6500 });
+    case "distortion":
+      return driveEffect(ctx, 25, { drive: (a) => 2 + 25 * a, wet: (a) => Math.min(1, a * 1.5), toneHz: 5000 });
+    case "flanger":
+      return parallel(
+        ctx,
+        (inp) => {
+          const d = ctx.createDelay(0.05);
+          d.delayTime.value = 0.003;
+          lfo(ctx, d.delayTime, 0.25, 0.0022);
+          const fb = ctx.createGain();
+          fb.gain.value = 0.55;
+          inp.connect(d).connect(fb).connect(d);
+          return d;
+        },
+        (a) => 0.8 * a,
+      );
+    case "phaser":
+      return parallel(
+        ctx,
+        (inp) => {
+          let n = inp;
+          for (let i = 0; i < 4; i++) {
+            const ap = filter(ctx, "allpass", 800 + i * 300, 0.6);
+            lfo(ctx, ap.frequency, 0.35, 550 + i * 150);
+            n = n.connect(ap);
+          }
+          return n;
+        },
+        (a) => 0.9 * a,
+      );
+    case "vibrato": {
+      const input = ctx.createGain();
+      const output = ctx.createGain();
+      const dry = ctx.createGain();
+      const wet = ctx.createGain();
+      const d = ctx.createDelay(0.05);
+      d.delayTime.value = 0.006;
+      lfo(ctx, d.delayTime, 5.5, 0.0025);
+      input.connect(dry).connect(output);
+      input.connect(d).connect(wet).connect(output);
+      return {
+        input,
+        output,
+        set: (a, to) => {
+          to(dry.gain, 1 - a);
+          to(wet.gain, a);
+        },
+      };
+    }
+    case "autopan": {
+      const p = ctx.createStereoPanner();
+      const depth = lfo(ctx, p.pan, 0.5, 0);
+      return { input: p, output: p, set: (a, to) => to(depth.gain, 0.9 * a) };
+    }
+    case "pingpong":
+      return parallel(
+        ctx,
+        (inp) => {
+          const time = 0.3;
+          const left = ctx.createDelay(1);
+          const right = ctx.createDelay(1);
+          left.delayTime.value = time;
+          right.delayTime.value = time;
+          const fb = ctx.createGain();
+          fb.gain.value = 0.42;
+          const merge = ctx.createChannelMerger(2);
+          const mono = ctx.createGain();
+          mono.channelCount = 1;
+          mono.channelCountMode = "explicit";
+          inp.connect(mono).connect(left);
+          left.connect(right);
+          right.connect(fb).connect(left);
+          left.connect(merge, 0, 0);
+          right.connect(merge, 0, 1);
+          return merge;
+        },
+        (a) => 0.55 * a,
+      );
+    case "tapeecho":
+      return parallel(
+        ctx,
+        (inp) => {
+          const d = ctx.createDelay(1);
+          d.delayTime.value = 0.33;
+          lfo(ctx, d.delayTime, 0.6, 0.0012); // a little wow
+          const tone = filter(ctx, "lowpass", 3200, 0.7);
+          const shaper = ctx.createWaveShaper();
+          shaper.curve = driveCurve(1.8);
+          const fb = ctx.createGain();
+          fb.gain.value = 0.45;
+          inp.connect(d).connect(tone).connect(shaper).connect(fb).connect(d);
+          return shaper;
+        },
+        (a) => 0.55 * a,
+      );
+    case "spring":
+    case "cathedral": {
+      const spring = type === "spring";
+      return parallel(
+        ctx,
+        (inp) => {
+          const conv = ctx.createConvolver();
+          conv.buffer = spring ? springImpulse(ctx) : impulse(ctx, 6, 2, 0.04, false);
+          inp.connect(conv);
+          return conv;
+        },
+        (a) => (spring ? 0.8 : 0.6) * a,
       );
     }
     default:

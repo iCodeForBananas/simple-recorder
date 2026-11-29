@@ -12,6 +12,12 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { Worker } = require("node:worker_threads");
 
+// Settings (devices, folder, loop) live in the profile folder, which is named
+// after the app. Keep the one the app had before it was renamed Simple
+// Recorder, so nothing is lost.
+// (A profile given on the command line, --user-data-dir, still wins.)
+if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", path.join(app.getPath("appData"), "Recorder"));
+
 /** Open take files, by id. */
 const open = new Map();
 let nextId = 1;
@@ -22,7 +28,7 @@ function createWindow() {
     height: 860,
     minWidth: 760,
     minHeight: 600,
-    title: "Recorder",
+    title: "Simple Recorder",
     backgroundColor: "#171b22",
     autoHideMenuBar: true,
     webPreferences: {

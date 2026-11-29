@@ -7,9 +7,10 @@
 
 import { buildPeaks, breakPositions, crop, cut, joinPositions, loopPosition, parts, rangeMinMax, render, splitAt, timelineLength, wholeClip } from "./edit.js";
 import { BIT_DEPTHS, decodeWav, encodeFrames, safeFileName, wavHeader } from "./wav.js";
-import { EFFECTS, PRESETS, buildMix, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
+import { EFFECTS, PRESETS, buildMix, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
+import { refreshTip } from "./tips.js";
 
 const RULER = 24;
 const LOUD_H = 96; // the loudness lane under the waveforms
@@ -77,7 +78,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     truePeak: $("#ld-peak"),
     shortTerm: $("#ld-short"),
     loudest: $("#ld-loudest"),
-    verdict: $("#ld-verdict"),
+    integratedStat: $("#ld-integrated").closest(".stat"),
+    peakStat: $("#ld-peak").closest(".stat"),
     measuring: $("#ld-measuring"),
     masterGain: $("#ld-master-gain"),
     masterGainValue: $("#ld-master-gain-value"),
@@ -487,6 +489,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     }
     // Every stage built, so moving any control is heard straight away.
     // Listening volume sits after everything, so it changes what you hear and nothing else.
+    await prepareEffects(c);
     const listen = c.createGain();
     listen.gain.value = getVolume();
     listen.connect(c.destination);
@@ -915,7 +918,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
       els.delta.textContent = "";
       els.truePeak.textContent = "—";
       els.loudest.textContent = "—";
-      els.verdict.textContent = "Measuring…";
+      setPop(els.integratedStat, "");
+      setPop(els.peakStat, "");
       return;
     }
     const d = loud.integrated - t.lufs;
@@ -927,8 +931,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     els.truePeak.textContent = fmt(loud.truePeak, "dBTP");
     els.truePeak.dataset.state = loud.truePeak > t.peak ? "over" : "on";
     els.loudest.textContent = fmt(loud.maxShortTerm, "LUFS");
+    // What the service will do, as a popover on the number it's about.
     const adj = serviceAdjustment(loud.integrated, loud.truePeak, t);
-    els.verdict.textContent = !Number.isFinite(loud.integrated)
+    const verdict = !Number.isFinite(loud.integrated)
       ? "Too quiet to measure."
       : Math.abs(adj.change) < 0.1
         ? `${t.label} will play this as it is.`
@@ -937,8 +942,21 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
           : adj.limitedByPeak
             ? `${t.label} can only turn this up ${adj.change.toFixed(1)} dB before its peaks reach ${t.peak} dBTP, so it will sound ${(t.lufs - loud.integrated - adj.change).toFixed(1)} dB quieter than other songs. Use the limiter, or Normalize.`
             : `${t.label} will turn this up ${adj.change.toFixed(1)} dB.`;
-    if (loud.truePeak > t.peak) els.verdict.textContent += ` Peaks reach ${loud.truePeak.toFixed(1)} dBTP, over ${t.label}'s ${t.peak}: turn on the limiter so they don't distort when encoded.`;
+    setPop(els.integratedStat, verdict);
+    setPop(
+      els.peakStat,
+      loud.truePeak > t.peak
+        ? `Peaks reach ${loud.truePeak.toFixed(1)} dBTP, over ${t.label}'s ${t.peak}: turn on the limiter so they don't distort when encoded.`
+        : `Peaks stay under ${t.label}'s ${t.peak} dBTP, so encoding won't distort them.`,
+    );
     showShortTermAt(playhead);
+  }
+
+  function setPop(el, text) {
+    if (el.dataset.pop === text) return;
+    if (text) el.dataset.pop = text;
+    else delete el.dataset.pop;
+    refreshTip(el);
   }
 
   /** The short-term loudness around a timeline position, from the last measurement. */
@@ -1089,6 +1107,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, on
     // The master's gain goes in the graph; its limiter is the look-ahead brickwall (loudness.js), applied after,
     // which holds true peaks at the ceiling exactly (the live one in playback is close, not exact).
     const m = mixing ? master : defaultMaster();
+    await prepareEffects(ctx);
     const mix = buildMix(ctx, buffers, fxs, ctx.destination, { full: false, pan: mixing && laneIdx.length > 1, master: { ...m, limiter: false } });
     for (const s of mix.sources) s.start(0);
     const out = await ctx.startRendering();

@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; media-src 'self' file: blob:; style-src 'self' 'unsafe-inline'" />
-    <title>Recorder</title>
+    <title>Simple Recorder</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <main id="recorder-view" class="recorder">
       <header class="appbar">
-        <h1 class="brand">Recorder</h1>
+        <h1 class="brand">Simple Recorder</h1>
         <div class="devices">
           <div class="device">
             <label for="device">Record from</label>
@@ -132,25 +132,24 @@
 
       <div class="editor-cols">
         <section class="panel">
-          <h2>Tracks</h2>
+          <h2 tabindex="0" data-pop="Open Effects under a track to add effects, or a preset for that kind of track. Each goes from 0 (off) to 100, plays live, and is applied on export.">Tracks</h2>
           <div id="ed-mixer" class="mixer"></div>
-          <p class="hint">Open Effects under a track to add effects, or a preset for that kind of track. Each goes from 0 (off) to 100, plays live, and is applied on export.</p>
         </section>
 
         <div class="side">
           <section class="panel loudness">
-            <h2>Loudness <span id="ld-measuring" class="measuring" hidden>measuring…</span></h2>
+            <h2 tabindex="0" data-pop="Measured on the stereo mix, effects and master included, the way streaming services measure (ITU-R BS.1770). The blue line under the waveforms is loudness over time; red is louder than the target. The master applies to the stereo-mix export.">Loudness <span id="ld-measuring" class="measuring" hidden>measuring…</span></h2>
             <label class="field target">
               <span>Target</span>
               <select id="ld-target"></select>
             </label>
             <div class="ld-stats">
-              <div class="stat big">
+              <div class="stat big" tabindex="0">
                 <span class="stat-label">Integrated</span>
                 <span id="ld-integrated" class="stat-value">—</span>
                 <span id="ld-delta" class="stat-sub"></span>
               </div>
-              <div class="stat">
+              <div class="stat" tabindex="0">
                 <span class="stat-label">True peak</span>
                 <span id="ld-peak" class="stat-value">—</span>
               </div>
@@ -163,7 +162,6 @@
                 <span id="ld-loudest" class="stat-value">—</span>
               </div>
             </div>
-            <p id="ld-verdict" class="verdict"></p>
             <div class="ld-master">
               <label class="fx-control">
                 <span class="fx-label">Master</span>
@@ -175,10 +173,6 @@
                 <button id="ld-normalize" type="button" class="primary">Normalize</button>
               </div>
             </div>
-            <p class="hint">
-              Measured on the stereo mix, effects and master included, the way streaming services measure. The blue line under the waveforms is
-              loudness over time; red is louder than the target. The master applies to the stereo-mix export.
-            </p>
           </section>
 
           <section class="panel">

@@ -10,6 +10,9 @@ import { BIT_DEPTHS, decodeWav, encodeFrames, formatDuration, meterPosition, rea
 import { groupTakes, renamedFiles } from "./takes.js";
 import { loopPosition } from "./edit.js";
 import { routeContext } from "./output.js";
+import { installTips } from "./tips.js";
+
+installTips();
 import { createEditor } from "./editor.js";
 
 const api = window.recorder;

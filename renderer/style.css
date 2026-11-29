@@ -1191,3 +1191,62 @@ button.loop[aria-pressed="true"] {
 .player .loop {
   min-width: 58px;
 }
+
+/* Tips and popovers (tips.js) */
+.tip {
+  position: fixed;
+  z-index: 100;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #0b0e13;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity 120ms,
+    transform 120ms;
+}
+
+.tip.on {
+  opacity: 1;
+  transform: none;
+}
+
+/* A popover about a number: wider, with an accent edge. */
+.tip.pop {
+  max-width: 340px;
+  padding: 10px 12px;
+  font-size: 13px;
+  border-left: 3px solid var(--accent);
+}
+
+/* Numbers with a note behind them say so. */
+.stat[data-pop] .stat-label::after {
+  content: "ⓘ";
+  margin-left: 6px;
+  color: var(--accent);
+}
+
+.stat[data-pop] {
+  cursor: help;
+}
+
+/* Section headings with a note behind them. */
+h2[data-pop] {
+  cursor: help;
+  width: fit-content;
+}
+
+h2[data-pop]::after {
+  content: "ⓘ";
+  margin-left: 6px;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--accent);
+}

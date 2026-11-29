@@ -1,4 +1,4 @@
-# Recorder
+# Simple Recorder
 
 A Windows app that records the two inputs of a Focusrite Scarlett 2i2 (or any
 audio interface) to WAV files, and does nothing else.
@@ -30,13 +30,16 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   starts again from the beginning at the end, or goes round the selection. Delete cuts the selection, C crops to
   it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
 - Each track has volume, pan (both start in the middle), mute and solo, and
-  an Effects accordion: add effects one at a time (low cut, clean up mud,
-  warmth, presence, brightness, air, compressor, saturation, telephone,
-  tremolo, chorus, doubler, slapback, echo, room, plate, hall), each with a
-  wide 0 to 100 slider, or start from a preset chain (vocal, acoustic
-  guitar, electric guitar, bass, lo-fi, big and wide). Effects play live as you move them, and export
-  renders through the same graph (`renderer/effects.js`), so the file sounds
-  like what you heard.
+  an Effects accordion: add effects one at a time, each with a wide 0 to 100
+  slider, or start from a preset chain (lead vocal, backing vocals, rap
+  vocal, acoustic and electric guitar, bass, piano, lo-fi, ambient, big and
+  wide). The effects:
+  - EQ & tone: low cut, high cut, clean up mud, warmth, presence, brightness, air
+  - Dynamics: compressor, parallel compression, limiter, noise gate, de-esser
+  - Drive & color: tape, saturation, overdrive, distortion, bitcrusher, telephone
+  - Modulation: chorus, flanger, phaser, vibrato, tremolo, auto-pan
+  - Delay: doubler, slapback, echo, ping-pong, tape echo
+  - Reverb: room, plate, hall, spring, cathedral
 - Export writes new WAVs next to the take, never changing it, as 32-bit float
   unless you pick otherwise: a file per track (each with its own effects; the
   default for inputs recorded separately) or one stereo mix (with pan, mute
@@ -71,7 +74,7 @@ hour-long take needs a few GB.
 ```
 npm install
 npm start          # run from source
-npm run dist       # dist/Recorder Setup 1.0.0.exe and dist/Recorder-portable-1.0.0.exe
+npm run dist       # dist/Simple Recorder Setup 1.0.0.exe and dist/Simple-Recorder-portable-1.0.0.exe
 ```
 
 The setup installs per user (no admin) with Start menu and desktop shortcuts.

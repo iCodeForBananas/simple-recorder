@@ -1,6 +1,6 @@
 {
   "name": "scarlett-recorder",
-  "productName": "Recorder",
+  "productName": "Simple Recorder",
   "version": "1.0.0",
   "description": "Record the two inputs of a Focusrite Scarlett 2i2 (or any audio interface) to WAV files.",
   "private": true,
@@ -11,7 +11,7 @@
   },
   "build": {
     "appId": "com.icodeforbananas.recorder",
-    "productName": "Recorder",
+    "productName": "Simple Recorder",
     "files": [
       "main.js",
       "preload.js",
@@ -40,10 +40,10 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Recorder"
+      "shortcutName": "Simple Recorder"
     },
     "portable": {
-      "artifactName": "Recorder-portable-${version}.exe"
+      "artifactName": "Simple-Recorder-portable-${version}.exe"
     }
   },
   "devDependencies": {
