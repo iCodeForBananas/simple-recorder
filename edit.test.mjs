@@ -7,6 +7,12 @@ import {
   joinAt,
   joinPositions,
   loopPosition,
+  bakeTrack,
+  clipEnd,
+  repeatsToFill,
+  timelinePosition,
+  snap,
+  trimSilence,
   parts,
   rangeMinMax,
   render,
@@ -138,5 +144,44 @@ describe("loopPosition", () => {
 
   it("goes round a selection, not the whole take", () => {
     expect(loopPosition(200, 350, 200, 500)).toBe(250);
+  });
+});
+
+describe("added tracks as clips", () => {
+  const loop = Float32Array.from([1, 2, 3]);
+
+  it("lays a loop out its number of times from where it starts", () => {
+    expect(Array.from(bakeTrack(loop, 2, 2, 10))).toEqual([0, 0, 1, 2, 3, 1, 2, 3, 0, 0]);
+  });
+
+  it("cuts off what runs past the end, and what starts before 0", () => {
+    expect(Array.from(bakeTrack(loop, 7, 3, 10))).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 2, 3]);
+    expect(Array.from(bakeTrack(loop, -1, 1, 4))).toEqual([2, 3, 0, 0]);
+  });
+
+  it("knows where it ends and how many repeats fill the take", () => {
+    expect(clipEnd(2, 3, 4)).toBe(14);
+    expect(repeatsToFill(2, 3, 10)).toBe(3);
+    expect(repeatsToFill(9, 3, 10)).toBe(1);
+  });
+
+  it("finds a take frame on the edited timeline", () => {
+    const clips = cut(wholeClip(10), 2, 5); // take frames 2..4 are gone
+    expect(timelinePosition(clips, 1)).toBe(1);
+    expect(timelinePosition(clips, 6)).toBe(3);
+    expect(timelinePosition(clips, 3)).toBe(2); // cut out: where the timeline carries on
+    expect(timelinePosition(clips, 12)).toBe(9); // past the end runs on
+    expect(timelinePosition(wholeClip(10), 4)).toBe(4);
+  });
+
+  it("snaps to the nearest target in reach, or not at all", () => {
+    expect(snap(103, [0, 100, 110], 5)).toEqual({ value: 100, target: 100 });
+    expect(snap(150, [0, 100], 5)).toEqual({ value: 150, target: null });
+  });
+
+  it("trims silence either side of a recording", () => {
+    const { audio, offset } = trimSilence(Float32Array.from([0, 0, 0.5, 0, 0.25, 0]));
+    expect(Array.from(audio)).toEqual([0.5, 0, 0.25]);
+    expect(offset).toBe(2);
   });
 });

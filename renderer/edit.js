@@ -237,3 +237,74 @@ export function loopPosition(from, elapsed, loopStart, loopEnd) {
   if (len <= 0 || pos < loopEnd) return pos;
   return loopStart + ((pos - loopEnd) % len);
 }
+
+// ---------- Added tracks as clips ----------
+//
+// A track added in the editor is a clip: its own audio (`source`, a loop or
+// a recording), where it starts on the take (`start`, in the take's frames)
+// and how many times it plays back to back (`repeats`). What's heard is that
+// laid out on a silent track the length of the take.
+
+/** The track as heard: `source` played `repeats` times from `start`, on `frames` of silence. */
+export function bakeTrack(source, start, repeats, frames) {
+  const out = new Float32Array(frames);
+  const len = source.length;
+  if (!len) return out;
+  for (let r = 0; r < repeats; r++) {
+    const at = start + r * len;
+    if (at >= frames) break;
+    if (at + len <= 0) continue;
+    const from = Math.max(0, -at);
+    out.set(source.subarray(from, Math.min(len, frames - at)), Math.max(0, at));
+  }
+  return out;
+}
+
+/** Where a clip ends: after its last repeat. */
+export const clipEnd = (start, length, repeats) => start + length * repeats;
+
+/** How many repeats reach the end of the take from `start` (at least one). */
+export function repeatsToFill(start, length, frames) {
+  if (length <= 0) return 1;
+  return Math.max(1, Math.ceil((frames - start) / length));
+}
+
+/**
+ * A take frame's place on the timeline after edits. A frame that was cut
+ * out lands where the timeline carries on (the next kept frame); past the
+ * end, it runs on beyond the end.
+ */
+export function timelinePosition(clips, frame) {
+  let pos = 0;
+  let best = null;
+  for (const c of clips) {
+    if (frame >= c.start && frame < c.end) return pos + (frame - c.start);
+    if (frame < c.start && (best === null || c.start < best.start)) best = { start: c.start, pos };
+    pos += c.end - c.start;
+  }
+  if (best) return best.pos;
+  const last = clips[clips.length - 1];
+  return last && frame >= last.end ? pos + (frame - last.end) : pos;
+}
+
+/**
+ * Snap a value to the nearest target within `tolerance`, or leave it. Returns
+ * { value, target } where target is what it snapped to (or null).
+ */
+export function snap(value, targets, tolerance) {
+  let best = null;
+  for (const t of targets) {
+    const d = Math.abs(t - value);
+    if (d <= tolerance && (best === null || d < Math.abs(best - value))) best = t;
+  }
+  return best === null ? { value, target: null } : { value: best, target: best };
+}
+
+/** A recording's sound without the silence either side: { audio, offset } where offset is the first kept frame. */
+export function trimSilence(data, floor = 1e-6) {
+  let a = 0;
+  let b = data.length;
+  while (a < b && Math.abs(data[a]) <= floor) a++;
+  while (b > a && Math.abs(data[b - 1]) <= floor) b--;
+  return { audio: data.subarray(a, b), offset: a };
+}

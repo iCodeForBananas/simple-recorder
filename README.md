@@ -34,12 +34,19 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
 - Add tracks to a take. Record one (pick Input 1 or 2, press Record): the
   take plays from the playhead and the input is recorded in time with it,
-  corrected for the output's and the input's latency (ASIO reports its own);
-  a Nudge slider moves an added track earlier or later if it's off. Or add
+  corrected for the output's and the input's latency (ASIO reports its own). Or add
   an audio file (WAV, MP3, FLAC, …; stereo comes in as two tracks), placed at
   the playhead; one longer than the take makes the take longer. Added tracks
   are saved next to the take as "<take> - Track N.wav", listed and played
   with it, and can be deleted (to the Recycle Bin).
+- An added track is a clip you can place and loop. Drag its title bar on the
+  timeline to move it (it snaps to the playhead, the take's start and end, the
+  selection and other clips' edges; hold Alt to place it freely), and drag its
+  right edge to loop it more or fewer times. Or set its start in seconds,
+  nudge it 10 ms (Shift: 1 ms), move it to the playhead, type how many times
+  it loops, or Fill to end. The clip (its own audio, start and loop count) is
+  kept in extra chunks inside the track's WAV, so it can be moved again later
+  while other programs still play the file as heard.
 - Each track has volume, pan (both start in the middle), mute and solo, and
   an Effects accordion: add effects one at a time, each with a wide 0 to 100
   slider, or start from a preset chain (lead vocal, backing vocals, rap

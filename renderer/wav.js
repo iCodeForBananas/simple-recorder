@@ -211,3 +211,40 @@ export function timestamp(date) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
 }
+
+/**
+ * Extra chunks in a WAV: other programs skip chunks they don't know, so the
+ * file still plays anywhere. `chunks` maps a four-letter id to bytes. The
+ * RIFF size is updated to cover them.
+ */
+export function addChunks(wav, chunks) {
+  const extra = Object.entries(chunks).map(([id, bytes]) => ({ id, bytes }));
+  const size = extra.reduce((n, c) => n + 8 + c.bytes.length + (c.bytes.length % 2), 0);
+  const out = new Uint8Array(wav.length + size);
+  out.set(wav);
+  const view = new DataView(out.buffer);
+  let p = wav.length;
+  for (const { id, bytes } of extra) {
+    if (id.length !== 4) throw new Error(`Chunk id must be four letters: ${id}`);
+    for (let i = 0; i < 4; i++) out[p + i] = id.charCodeAt(i);
+    view.setUint32(p + 4, bytes.length, true);
+    out.set(bytes, p + 8);
+    p += 8 + bytes.length + (bytes.length % 2);
+  }
+  view.setUint32(4, out.length - 8, true);
+  return out;
+}
+
+/** Every chunk in a WAV, by id (the first of each), as views into the file. */
+export function readChunks(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = {};
+  let p = 12;
+  while (p + 8 <= bytes.length) {
+    const id = String.fromCharCode(bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]);
+    const size = view.getUint32(p + 4, true);
+    if (!(id in out)) out[id] = bytes.subarray(p + 8, Math.min(bytes.length, p + 8 + size));
+    p += 8 + size + (size % 2);
+  }
+  return out;
+}

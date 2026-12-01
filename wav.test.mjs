@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeWav, encodeFrames, formatDuration, headerSize, meterPosition, readWavInfo, safeFileName, timestamp, toDbfs, wavHeader } from "./renderer/wav.js";
+import { addChunks, decodeWav, encodeFrames, readChunks, formatDuration, headerSize, meterPosition, readWavInfo, safeFileName, timestamp, toDbfs, wavHeader } from "./renderer/wav.js";
 
 const ascii = (b, o, n) => String.fromCharCode(...b.slice(o, o + n));
 
@@ -128,5 +128,18 @@ describe("helpers", () => {
 
   it("timestamps sort in order", () => {
     expect(timestamp(new Date(2026, 10, 8, 9, 5, 3))).toBe("2026-11-08 09-05-03");
+  });
+});
+
+describe("extra chunks", () => {
+  it("rides along in a WAV that still reads the same", () => {
+    const wav = file([new Float32Array([0.5, -0.5])], 48000, 32);
+    const meta = new TextEncoder().encode(JSON.stringify({ start: 3, repeats: 2 }));
+    const out = addChunks(wav, { srMT: meta, srSR: new Uint8Array([1, 2, 3]) });
+    expect(new DataView(out.buffer).getUint32(4, true)).toBe(out.length - 8);
+    expect(Array.from(decodeWav(out).channels[0])).toEqual([0.5, -0.5]);
+    const chunks = readChunks(out);
+    expect(JSON.parse(new TextDecoder().decode(chunks.srMT))).toEqual({ start: 3, repeats: 2 });
+    expect(Array.from(chunks.srSR)).toEqual([1, 2, 3]);
   });
 });
