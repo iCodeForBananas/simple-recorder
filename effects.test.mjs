@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   EFFECTS,
+  EQ_RANGE,
   PRESETS,
+  eqCurve,
   activeEffects,
   audible,
   dbToGain,
@@ -51,8 +53,12 @@ describe("effect chain", () => {
     for (const p of PRESETS) {
       for (const [type, amount] of p.effects) {
         expect(EFFECTS[type], `${p.key} uses ${type}`).toBeTruthy();
-        expect(amount).toBeGreaterThanOrEqual(0);
-        expect(amount).toBeLessThanOrEqual(100);
+        // The Equalizer's "amount" is its band gains, in dB.
+        if (type === "eq") for (const v of Object.values(amount)) expect(Math.abs(v)).toBeLessThanOrEqual(EQ_RANGE);
+        else {
+          expect(amount).toBeGreaterThanOrEqual(0);
+          expect(amount).toBeLessThanOrEqual(100);
+        }
       }
     }
   });
@@ -95,5 +101,36 @@ describe("helpers", () => {
     expect(panLabel(0)).toBe("C");
     expect(panLabel(-0.4)).toBe("L 40");
     expect(panLabel(1)).toBe("R 100");
+  });
+});
+
+describe("Equalizer", () => {
+  it("starts flat, so it does nothing until a band moves", () => {
+    const fx = withEffect(defaultFx(), "eq");
+    expect(fx.effects[0].gains).toEqual({ bass: 0, mid: 0, high: 0, treble: 0 });
+    expect(activeEffects(fx)).toEqual([]);
+    fx.effects[0].gains.bass = 3;
+    expect(activeEffects(fx).map((e) => e.type)).toEqual(["eq"]);
+  });
+
+  it("its curve is flat at 0, and each band moves its own part of the range", () => {
+    const freqs = [20, 100, 800, 3500, 10000, 20000];
+    expect(Array.from(eqCurve({ bass: 0, mid: 0, high: 0, treble: 0 }, freqs))).toEqual([0, 0, 0, 0, 0, 0]);
+    const bass = eqCurve({ bass: 6 }, freqs);
+    expect(bass[0]).toBeCloseTo(6, 0); // the lows get the full lift
+    expect(bass[1]).toBeCloseTo(3, 0); // half way at the shelf's frequency
+    expect(Math.abs(bass[4])).toBeLessThan(0.1); // the highs are left alone
+    const mid = eqCurve({ mid: 6 }, freqs);
+    expect(mid[2]).toBeCloseTo(6, 1); // the full boost at the peak's centre
+    expect(Math.abs(mid[0])).toBeLessThan(0.3);
+    const treble = eqCurve({ treble: -6 }, freqs);
+    expect(treble[5]).toBeLessThan(-5);
+    expect(Math.abs(treble[0])).toBeLessThan(0.1);
+  });
+
+  it("a preset sets its bands", () => {
+    const [e] = withPreset(defaultFx(), "bass").effects.filter((x) => x.type === "eq");
+    expect(e.gains).toEqual({ bass: 3, mid: -3, high: 2, treble: 0 });
+    expect(e.amount).toBe(100);
   });
 });

@@ -474,6 +474,8 @@ function handleBlock(peaks, data, final) {
 
 async function startRecording() {
   if (!graph || recording || stopping || !settings.armed.some(Boolean)) return;
+  // Nothing plays while a take records.
+  stopTakePlayback();
   const rate = graph.rate;
   // MP3 records as 24-bit WAV, safe on disk as it goes, and is converted when it stops.
   const mp3 = settings.bitDepth === "mp3";
@@ -612,6 +614,10 @@ function render() {
     row.classList.toggle("off", !settings.armed[ch]);
   });
   els.record.classList.toggle("on", busy);
+  for (const b of document.querySelectorAll("#takes .player .play")) {
+    b.disabled = busy;
+    if (busy) b.title = "Takes don't play while recording";
+  }
   document.body.classList.toggle("recording", busy);
   els.record.setAttribute("aria-label", busy ? "Stop recording" : "Start recording");
   els.record.disabled = !graph || (!busy && !(a || b));
@@ -834,6 +840,8 @@ function setLoop(on) {
 
 async function playTake(take, ui, from) {
   stopTakePlayback();
+  // Takes don't play while one is recording.
+  if (recording || stopping) return;
   const ctx = await playbackContext();
   const buffers = await decodeTake(take, ctx);
   const duration = Math.min(...buffers.map((b) => b.duration));
@@ -879,6 +887,10 @@ function takePlayer(take) {
     else void playTake(take, ui, Number(seek.value)).catch((err) => showError(`Couldn't play: ${err?.message ?? err}`));
   });
   play.title = take.files.length > 1 ? "Plays every track of the take together" : "Plays the take";
+  if (recording || stopping) {
+    play.disabled = true;
+    play.title = "Takes don't play while recording";
+  }
   const seek = document.createElement("input");
   seek.type = "range";
   seek.title = "Drag to move through the take";

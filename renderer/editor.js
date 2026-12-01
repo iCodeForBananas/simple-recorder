@@ -27,7 +27,7 @@ import {
   wholeClip,
 } from "./edit.js";
 import { BIT_DEPTHS, addChunks, decodeWav, encodeFrames, readChunks, safeFileName, wavHeader } from "./wav.js";
-import { EFFECTS, PRESETS, buildMix, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
+import { EFFECTS, EQ, EQ_RANGE, PRESETS, activeEffects, buildMix, eqCurve, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 import { refreshTip } from "./tips.js";
@@ -1020,6 +1020,133 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     doc.lanes[i]?.ui?.paint();
   }
 
+  /**
+   * The Equalizer's row: its curve, and a slider per band (Bass, Mid, High,
+   * Treble) from −12 to +12 dB, centred on 0. Double-click a band, or Flat,
+   * to put it back.
+   */
+  function eqRow(e, fx, i, showCount) {
+    const row = el("div", "fx-row eq-row");
+    const head = el("div", "eq-head");
+    const name = el("span", "fx-name", EFFECTS.eq.label);
+    name.title = EFFECTS.eq.hint;
+    const flat = el("button", "secondary eq-flat", "Flat");
+    flat.type = "button";
+    flat.title = "Puts every band back to 0 dB";
+    const remove = el("button", "fx-remove", "×");
+    remove.type = "button";
+    remove.title = "Remove Equalizer";
+    remove.setAttribute("aria-label", "Remove Equalizer");
+    remove.addEventListener("click", () => {
+      doc.fx[i] = withoutEffect(fx, e.id);
+      chainChanged();
+    });
+    head.append(name, flat, remove);
+
+    const curve = document.createElement("canvas");
+    curve.className = "eq-curve";
+    curve.title = "The tone shape: above the line is boosted, below is cut";
+
+    const bands = el("div", "eq-bands");
+    const inputs = EQ.map((b) => {
+      const wrap = el("label", "eq-band");
+      wrap.title = `${b.label}: ${b.type === "lowshelf" ? "everything below" : b.type === "highshelf" ? "everything above" : "the range around"} ${b.frequency >= 1000 ? `${b.frequency / 1000} kHz` : `${b.frequency} Hz`}. Double-click for 0`;
+      const label = el("span", "eq-label", b.label);
+      const hz = el("span", "eq-hz", b.frequency >= 1000 ? `${b.frequency / 1000}k` : `${b.frequency}`);
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = String(-EQ_RANGE);
+      input.max = String(EQ_RANGE);
+      input.step = "0.5";
+      input.setAttribute("aria-label", `${b.label} in dB`);
+      const value = el("span", "eq-value");
+      const set = (v) => {
+        e.gains[b.key] = v;
+        paint();
+        showCount();
+        fxChanged();
+      };
+      input.addEventListener("input", () => set(Number(input.value)));
+      input.addEventListener("dblclick", () => set(0));
+      wrap.append(label, hz, value, input);
+      bands.append(wrap);
+      return { b, input, value };
+    });
+    flat.addEventListener("click", () => {
+      for (const b of EQ) e.gains[b.key] = 0;
+      paint();
+      showCount();
+      fxChanged();
+    });
+
+    function paint() {
+      for (const { b, input, value } of inputs) {
+        const v = e.gains[b.key];
+        input.value = String(v);
+        value.textContent = `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
+        // The fill runs from the middle (0 dB) to the thumb.
+        const pos = ((v + EQ_RANGE) / (2 * EQ_RANGE)) * 100;
+        input.style.setProperty("--from", `${Math.min(50, pos)}%`);
+        input.style.setProperty("--to", `${Math.max(50, pos)}%`);
+      }
+      row.classList.toggle("off", EQ.every((b) => e.gains[b.key] === 0));
+      drawCurve();
+    }
+
+    function drawCurve() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = curve.clientWidth || 400;
+      const h = curve.clientHeight || 90;
+      curve.width = Math.round(w * dpr);
+      curve.height = Math.round(h * dpr);
+      const g = curve.getContext("2d");
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, h);
+      const lo = Math.log10(20);
+      const hi = Math.log10(20000);
+      const xOf = (f) => ((Math.log10(f) - lo) / (hi - lo)) * w;
+      const yOf = (db) => h / 2 - (db / (EQ_RANGE + 3)) * (h / 2);
+      // Grid: decades, and 0 dB.
+      g.fillStyle = "rgba(141, 150, 168, 0.18)";
+      for (const f of [100, 1000, 10000]) g.fillRect(Math.round(xOf(f)), 0, 1, h);
+      g.fillStyle = "rgba(141, 150, 168, 0.45)";
+      g.fillRect(0, Math.round(yOf(0)), w, 1);
+      g.font = "10px 'Segoe UI', sans-serif";
+      g.fillStyle = "rgba(141, 150, 168, 0.8)";
+      g.fillText("100", xOf(100) + 3, h - 4);
+      g.fillText("1k", xOf(1000) + 3, h - 4);
+      g.fillText("10k", xOf(10000) + 3, h - 4);
+      // The curve, filled to 0 dB.
+      const n = Math.max(64, Math.round(w / 2));
+      const freqs = Array.from({ length: n }, (_, k) => Math.pow(10, lo + ((hi - lo) * k) / (n - 1)));
+      const dbs = eqCurve(e.gains, freqs, doc?.rate ?? 48000);
+      g.beginPath();
+      g.moveTo(0, yOf(0));
+      freqs.forEach((f, k) => g.lineTo(xOf(f), yOf(dbs[k])));
+      g.lineTo(w, yOf(0));
+      g.closePath();
+      g.fillStyle = "rgba(124, 196, 255, 0.16)";
+      g.fill();
+      g.beginPath();
+      freqs.forEach((f, k) => (k ? g.lineTo(xOf(f), yOf(dbs[k])) : g.moveTo(xOf(f), yOf(dbs[k]))));
+      g.strokeStyle = "#7cc4ff";
+      g.lineWidth = 2;
+      g.stroke();
+      // A dot for each band, at its frequency and gain.
+      for (const b of EQ) {
+        g.beginPath();
+        g.arc(xOf(b.frequency), yOf(e.gains[b.key]), 3.5, 0, Math.PI * 2);
+        g.fillStyle = e.gains[b.key] === 0 ? "rgba(231, 234, 240, 0.5)" : "#e7eaf0";
+        g.fill();
+      }
+    }
+
+    row.append(head, curve, bands);
+    // Drawn once it's in the page and has a size.
+    requestAnimationFrame(paint);
+    return row;
+  }
+
   /** Which tracks have their effects open; kept while the strips are redrawn. */
   const effectsOpen = new Set();
 
@@ -1085,7 +1212,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         summary.title = "Shows or hides this track's effects";
         const count = el("span", "fx-count");
         const showCount = () => {
-          const on = fx.effects.filter((e) => e.amount > 0).length;
+          const on = activeEffects(fx).length;
           count.textContent = fx.effects.length ? `${on} on${on < fx.effects.length ? `, ${fx.effects.length - on} at 0` : ""}` : "none yet";
         };
         showCount();
@@ -1095,6 +1222,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         const list = el("div", "fx-list");
         for (const e of fx.effects) {
           const info = EFFECTS[e.type];
+          if (e.type === "eq") {
+            list.append(eqRow(e, fx, i, showCount));
+            continue;
+          }
           const row = el("div", "fx-row");
           row.title = info.hint;
           const name = el("span", "fx-name", info.label);

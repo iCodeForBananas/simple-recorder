@@ -16,6 +16,7 @@
 /** Every effect there is, in the order the "Add effect" list shows them. `tail` is how long it rings after the audio stops. */
 export const EFFECTS = {
   // EQ and tone
+  eq: { label: "Equalizer", group: "EQ & tone", hint: "Bass, mid, high and treble, each up or down by as much as 12 dB", bands: true },
   lowcut: { label: "Low cut", group: "EQ & tone", hint: "Removes rumble and boom below 20–200 Hz" },
   highcut: { label: "High cut", group: "EQ & tone", hint: "Rolls off the top end, from 20 kHz down to 2 kHz" },
   mud: { label: "Clean up mud", group: "EQ & tone", hint: "Cuts the boxy build-up around 300 Hz" },
@@ -64,15 +65,37 @@ export const PRESETS = [
   { key: "rap", label: "Rap vocal", effects: [["lowcut", 45], ["gate", 20], ["deesser", 35], ["compressor", 65], ["presence", 45], ["slapback", 15], ["room", 10]] },
   { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["compressor", 30], ["brightness", 30], ["room", 25]] },
   { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["overdrive", 35], ["presence", 30], ["slapback", 20], ["spring", 20]] },
-  { key: "bass", label: "Bass", effects: [["highcut", 30], ["compressor", 60], ["warmth", 45], ["tape", 30]] },
+  { key: "bass", label: "Bass", effects: [["highcut", 30], ["eq", { bass: 3, mid: -3, high: 2, treble: 0 }], ["compressor", 60], ["tape", 30]] },
   { key: "piano", label: "Piano / keys", effects: [["lowcut", 20], ["mud", 25], ["compressor", 25], ["brightness", 15], ["hall", 25]] },
   { key: "lofi", label: "Lo-fi", effects: [["highcut", 45], ["bitcrusher", 25], ["tape", 50], ["telephone", 30], ["room", 20]] },
   { key: "ambient", label: "Ambient wash", effects: [["chorus", 30], ["tapeecho", 30], ["cathedral", 45]] },
   { key: "wide", label: "Big and wide", effects: [["doubler", 50], ["chorus", 20], ["hall", 35]] },
 ];
 
+/**
+ * The Equalizer's four bands. `gains` on an eq effect are dB per band, −12
+ * to +12; 0 is flat. Shelves lift or cut everything past their frequency,
+ * peaks a band around it.
+ */
+export const EQ = [
+  { key: "bass", label: "Bass", type: "lowshelf", frequency: 100 },
+  { key: "mid", label: "Mid", type: "peaking", frequency: 800, Q: 0.9 },
+  { key: "high", label: "High", type: "peaking", frequency: 3500, Q: 0.9 },
+  { key: "treble", label: "Treble", type: "highshelf", frequency: 10000 },
+];
+export const EQ_RANGE = 12;
+
 let nextEffectId = 1;
-const effect = (type, amount = 50) => ({ id: nextEffectId++, type, amount: Math.max(0, Math.min(100, amount)) });
+const effect = (type, amount = 50) => {
+  // The Equalizer has its band gains instead of one amount; `amount` is how much of them applies (100: all).
+  if (type === "eq") {
+    const gains = Object.fromEntries(EQ.map((b) => [b.key, 0]));
+    if (amount && typeof amount === "object") for (const b of EQ) gains[b.key] = clampDb(amount[b.key] ?? 0);
+    return { id: nextEffectId++, type, amount: 100, gains };
+  }
+  return { id: nextEffectId++, type, amount: Math.max(0, Math.min(100, amount)) };
+};
+const clampDb = (v) => Math.max(-EQ_RANGE, Math.min(EQ_RANGE, Number(v) || 0));
 
 /** A track's settings with nothing applied. `pan` is -1 (left) to 1 (right). */
 export function defaultFx(pan = 0) {
@@ -105,7 +128,75 @@ export const dbToGain = (db) => Math.pow(10, db / 20);
 
 /** The effects that do something (amount above 0): export leaves the rest out, so an untouched track is bit-exact. */
 export function activeEffects(fx) {
-  return fx.effects.filter((e) => e.amount > 0 && EFFECTS[e.type]);
+  return fx.effects.filter((e) => e.amount > 0 && EFFECTS[e.type] && (e.type !== "eq" || EQ.some((b) => (e.gains?.[b.key] ?? 0) !== 0)));
+}
+
+/**
+ * The Equalizer's response, in dB, at each frequency in `freqs`: the four
+ * bands' biquads (the formulas Web Audio's BiquadFilterNode uses) added up.
+ */
+export function eqCurve(gains, freqs, rate = 48000) {
+  const out = new Float64Array(freqs.length);
+  for (const band of EQ) {
+    const g = gains[band.key] ?? 0;
+    if (g === 0) continue;
+    const c = biquad(band.type, band.frequency, band.Q ?? 1, g, rate);
+    freqs.forEach((f, i) => {
+      out[i] += magnitudeDb(c, f, rate);
+    });
+  }
+  return out;
+}
+
+/** Biquad coefficients, normalised (a0 = 1), as in the Web Audio spec. */
+function biquad(type, f0, Q, gainDb, rate) {
+  const A = Math.pow(10, gainDb / 40);
+  const w0 = (2 * Math.PI * f0) / rate;
+  const cos = Math.cos(w0);
+  const sin = Math.sin(w0);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === "peaking") {
+    const alpha = sin / (2 * Q);
+    b0 = 1 + alpha * A;
+    b1 = -2 * cos;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cos;
+    a2 = 1 - alpha / A;
+  } else {
+    // Shelves: slope 1, as the spec does.
+    const alpha = (sin / 2) * Math.SQRT2;
+    const k = 2 * Math.sqrt(A) * alpha;
+    if (type === "lowshelf") {
+      b0 = A * (A + 1 - (A - 1) * cos + k);
+      b1 = 2 * A * (A - 1 - (A + 1) * cos);
+      b2 = A * (A + 1 - (A - 1) * cos - k);
+      a0 = A + 1 + (A - 1) * cos + k;
+      a1 = -2 * (A - 1 + (A + 1) * cos);
+      a2 = A + 1 + (A - 1) * cos - k;
+    } else {
+      b0 = A * (A + 1 + (A - 1) * cos + k);
+      b1 = -2 * A * (A - 1 + (A + 1) * cos);
+      b2 = A * (A + 1 + (A - 1) * cos - k);
+      a0 = A + 1 - (A - 1) * cos + k;
+      a1 = 2 * (A - 1 - (A + 1) * cos);
+      a2 = A + 1 - (A - 1) * cos - k;
+    }
+  }
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+}
+
+function magnitudeDb({ b0, b1, b2, a1, a2 }, f, rate) {
+  const w = (2 * Math.PI * f) / rate;
+  const c1 = Math.cos(w);
+  const s1 = Math.sin(w);
+  const c2 = Math.cos(2 * w);
+  const s2 = Math.sin(2 * w);
+  const nr = b0 + b1 * c1 + b2 * c2;
+  const ni = -(b1 * s1 + b2 * s2);
+  const dr = 1 + a1 * c1 + a2 * c2;
+  const di = -(a1 * s1 + a2 * s2);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
 }
 
 /** How long, in seconds, the tracks ring on after their audio ends (reverb, echo). */
@@ -343,6 +434,18 @@ function parallel(ctx, buildWet, wetGain) {
 /** Build one effect. Returns { input, output, set(amount 0..1, to) }. */
 function buildEffect(ctx, type) {
   switch (type) {
+    case "eq": {
+      const filters = EQ.map((b) => {
+        const f = filter(ctx, b.type, b.frequency, b.Q);
+        return f;
+      });
+      for (let k = 1; k < filters.length; k++) filters[k - 1].connect(filters[k]);
+      return {
+        input: filters[0],
+        output: filters[filters.length - 1],
+        set: (a, to, e) => EQ.forEach((b, k) => to(filters[k].gain, clampDb(e?.gains?.[b.key] ?? 0) * a)),
+      };
+    }
     case "lowcut": {
       const f = filter(ctx, "highpass", 20, 0.707);
       return { input: f, output: f, set: (a, to) => to(f.frequency, 20 + 180 * a) };
@@ -732,7 +835,7 @@ function trackChain(ctx, input, out, fx, { full, pan }) {
     // Live, glide over 15 ms so a moving slider doesn't click; offline, set outright.
     const to = (param, v) => (full ? param.setTargetAtTime(v, now, 0.015) : (param.value = v));
     if (volume) to(volume.gain, dbToGain(f.volumeDb));
-    for (const e of f.effects) built.get(e.id)?.set(e.amount / 100, to);
+    for (const e of f.effects) built.get(e.id)?.set(e.amount / 100, to, e);
     if (panner) to(panner.pan, f.pan);
     to(mute.gain, on ? 1 : 0);
   };

@@ -16,6 +16,8 @@ audio interface) to WAV files, and does nothing else.
   the Recycle Bin). Inputs recorded as separate files are listed as one take:
   one name, one player that plays them together in sync, one Edit, one
   Delete. The files stay separate on disk.
+- Pressing Record stops any take that's playing, and takes don't play while
+  one records.
 - Record from one device, play back on another: playback defaults to the
   system default output, whatever you record from, with its own volume
   (it changes what you hear, never what's recorded or exported). Windows'
@@ -52,7 +54,9 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   slider, or start from a preset chain (lead vocal, backing vocals, rap
   vocal, acoustic and electric guitar, bass, piano, lo-fi, ambient, big and
   wide). The effects:
-  - EQ & tone: low cut, high cut, clean up mud, warmth, presence, brightness, air
+  - EQ & tone: equalizer (bass 100 Hz, mid 800 Hz, high 3.5 kHz, treble
+    10 kHz, each ±12 dB, with its curve drawn as you move them), low cut, high
+    cut, clean up mud, warmth, presence, brightness, air
   - Dynamics: compressor, parallel compression, limiter, noise gate, de-esser
   - Drive & color: tape, saturation, overdrive, distortion, bitcrusher, telephone
   - Modulation: chorus, flanger, phaser, vibrato, tremolo, auto-pan

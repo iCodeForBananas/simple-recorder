@@ -1344,3 +1344,105 @@ h2[data-pop]::after {
 .clip-len {
   margin-right: 4px;
 }
+
+/* Equalizer */
+.eq-row {
+  display: flex;
+  flex-direction: column;
+  /* Full width, not the effect row's centring. */
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 10px 12px;
+}
+
+.eq-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.eq-head .fx-name {
+  flex: 1;
+}
+
+.eq-flat {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.eq-curve {
+  width: 100%;
+  height: 90px;
+  border-radius: 6px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+
+.eq-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 6px 14px;
+}
+
+.eq-band {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: 12px;
+}
+
+.eq-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.eq-hz {
+  color: var(--faint);
+}
+
+.eq-value {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Centre-zero sliders: the fill runs from 0 dB to the thumb. */
+.eq-band input[type="range"] {
+  grid-column: 1 / -1;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.eq-band input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    var(--raised) var(--from, 50%),
+    var(--accent) var(--from, 50%),
+    var(--accent) var(--to, 50%),
+    var(--raised) var(--to, 50%)
+  );
+}
+
+.eq-band input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2px solid var(--bg);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+}
+
+.eq-row.off .eq-curve {
+  opacity: 0.6;
+}
