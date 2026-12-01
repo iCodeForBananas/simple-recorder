@@ -37,7 +37,7 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
 - Add tracks to a take. Record one (pick Input 1 or 2, press Record): the
   take plays from the playhead and the input is recorded in time with it,
   corrected for the output's and the input's latency (ASIO reports its own). Or add
-  an audio file (WAV, MP3, FLAC, …; stereo comes in as two tracks), placed at
+  an audio file (WAV, MP3, FLAC, …; a stereo file comes in as one stereo track), placed at
   the playhead; one longer than the take makes the take longer. Added tracks
   are saved next to the take as "<take> - Track N.wav", listed and played
   with it, and can be deleted (to the Recycle Bin).

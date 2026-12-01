@@ -41,6 +41,12 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
 
+  // If the window's page ever crashes, load it again rather than leave a blank window.
+  win.webContents.on("render-process-gone", (_e, details) => {
+    console.error("Window crashed:", details.reason);
+    if (details.reason !== "clean-exit" && !win.isDestroyed()) setTimeout(() => !win.isDestroyed() && win.reload(), 500);
+  });
+
   // Closing the window mid-take: finish the files properly first.
   win.on("close", (e) => {
     if (open.size === 0) return;
@@ -88,9 +94,9 @@ function getEngine() {
       if (m.error) p?.reject(new Error(m.error));
       else p?.resolve(m.result);
     } else if (m.type === "block") {
-      if (e.sender && !e.sender.isDestroyed()) e.sender.send("asio:block", m.l, m.r);
+      if (alive(e.sender)) e.sender.send("asio:block", m.l, m.r);
     } else if (m.type === "error") {
-      if (e.sender && !e.sender.isDestroyed()) e.sender.send("asio:error", m.message);
+      if (alive(e.sender)) e.sender.send("asio:error", m.message);
     } else if (m.type === "closed") {
       e.streaming = false;
       e.markClosed?.();
@@ -107,6 +113,11 @@ function getEngine() {
   worker.on("exit", () => fail(new Error("The audio thread stopped.")));
   engine = e;
   return e;
+}
+
+/** A window's page that can take messages: not closed, not crashed. */
+function alive(sender) {
+  return Boolean(sender) && !sender.isDestroyed() && !sender.isCrashed();
 }
 
 /** Send the audio thread a command and wait for its answer, within a time limit. */

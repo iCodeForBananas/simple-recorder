@@ -163,10 +163,15 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     const lanes = [];
     for (const d of decoded) {
       const role = d.role ?? { kind: "main", n: 0 };
+      if (role.kind === "track") {
+        const [l, r] = d.audio.channels;
+        lanes.push(trackFromFile(`Track ${role.n}`, d.path, l, r ?? null, d.bytes, d.name, frames));
+        continue;
+      }
       d.audio.channels.forEach((data, c) => {
         const label =
           role.kind === "track" ? `Track ${role.n}` : role.kind === "input" ? `Input ${role.n}` : d.audio.channels.length === 2 ? `Input ${c + 1}` : "Mono";
-        lanes.push(role.kind === "track" ? trackFromFile(label, d.path, data, d.bytes, d.name, frames) : makeLane(label, padTo(data, frames)));
+        lanes.push(makeLane(label, padTo(data, frames)));
       });
     }
     const roles = files.map((f) => f.role ?? { kind: "main", n: 0 });
@@ -220,9 +225,24 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   const isOpen = () => Boolean(doc);
 
-  /** A lane: what's drawn and played. */
+  /** A lane: what's drawn and played. Recorded inputs are mono; an added track can be stereo (`dataR`). */
   function makeLane(label, data) {
-    return { label, data, peaks: buildPeaks(data, PEAK_BUCKET), path: null, loop: null };
+    return { label, data, dataR: null, peaks: buildPeaks(data, PEAK_BUCKET), path: null, loop: null, loopR: null };
+  }
+
+  /** The lane's channels: [left] or [left, right]. */
+  const laneChannels = (lane) => (lane.dataR ? [lane.data, lane.dataR] : [lane.data]);
+
+  /** Peaks for drawing: both sides of a stereo track together. */
+  function lanePeaks(lane) {
+    const p = buildPeaks(lane.data, PEAK_BUCKET);
+    if (!lane.dataR) return p;
+    const r = buildPeaks(lane.dataR, PEAK_BUCKET);
+    for (let k = 0; k < p.min.length; k++) {
+      p.min[k] = Math.min(p.min[k], r.min[k]);
+      p.max[k] = Math.max(p.max[k], r.max[k]);
+    }
+    return p;
   }
 
   /**
@@ -231,34 +251,40 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
    * (`repeats`), baked into `data`. It lives in its own WAV, with the clip
    * stored in extra chunks so it can be moved and looped again later.
    */
-  function makeTrackLane({ label, path = null, loop, start, repeats = 1, sourceName = "" }, frames) {
-    const lane = { label, path, loop, start: Math.max(0, Math.round(start)), repeats: Math.max(1, Math.round(repeats)), sourceName, data: null, peaks: null };
+  function makeTrackLane({ label, path = null, loop, loopR = null, start, repeats = 1, sourceName = "" }, frames) {
+    const lane = { label, path, loop, loopR, start: Math.max(0, Math.round(start)), repeats: Math.max(1, Math.round(repeats)), sourceName, data: null, dataR: null, peaks: null };
     lane.data = bakeTrack(lane.loop, lane.start, lane.repeats, frames);
-    lane.peaks = buildPeaks(lane.data, PEAK_BUCKET);
+    lane.dataR = loopR ? bakeTrack(loopR, lane.start, lane.repeats, frames) : null;
+    lane.peaks = lanePeaks(lane);
     return lane;
   }
 
   /** Read an added track's file: the clip from its chunks, or (an older track) its sound without the silence around it. */
-  function trackFromFile(label, path, data, bytes, name, frames) {
+  function trackFromFile(label, path, data, dataR, bytes, name, frames) {
     const chunks = /\.wav$/i.test(name) ? readChunks(bytes) : {};
     if (chunks.srMT && chunks.srSR) {
       try {
         const meta = JSON.parse(new TextDecoder().decode(chunks.srMT));
         const loop = new Float32Array(chunks.srSR.slice().buffer);
-        return makeTrackLane({ label, path, loop, start: meta.start, repeats: meta.repeats, sourceName: meta.sourceName ?? "" }, frames);
+        // A stereo clip keeps its right channel in a chunk of its own.
+        const loopR = chunks.srS2 ? new Float32Array(chunks.srS2.slice().buffer) : null;
+        return makeTrackLane({ label, path, loop, loopR, start: meta.start, repeats: meta.repeats, sourceName: meta.sourceName ?? "" }, frames);
       } catch {
         // Unreadable clip data: fall back to the sound itself.
       }
     }
     const { audio, offset } = trimSilence(data);
-    return makeTrackLane({ label, path, loop: audio.slice(), start: offset, repeats: 1 }, frames);
+    const right = dataR ? dataR.slice(offset, offset + audio.length) : null;
+    return makeTrackLane({ label, path, loop: audio.slice(), loopR: right, start: offset, repeats: 1 }, frames);
   }
 
   /** The bytes of a track's file: what's heard, plus the clip, so other programs still play it. */
   function trackBytes(lane) {
     const meta = new TextEncoder().encode(JSON.stringify({ v: 1, start: lane.start, repeats: lane.repeats, sourceName: lane.sourceName }));
-    const loop = new Uint8Array(lane.loop.buffer.slice(lane.loop.byteOffset, lane.loop.byteOffset + lane.loop.byteLength));
-    return addChunks(wavBytes([lane.data]), { srMT: meta, srSR: loop });
+    const bytes = (f) => new Uint8Array(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength));
+    const chunks = { srMT: meta, srSR: bytes(lane.loop) };
+    if (lane.loopR) chunks.srS2 = bytes(lane.loopR);
+    return addChunks(wavBytes(laneChannels(lane)), chunks);
   }
 
   /** Make the take at least `frames` long: every lane gets silence at the end, and the edit plays it. */
@@ -267,7 +293,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     if (frames <= have) return;
     for (const l of doc.lanes) {
       l.data = padTo(l.data, frames);
-      l.peaks = buildPeaks(l.data, PEAK_BUCKET);
+      if (l.dataR) l.dataR = padTo(l.dataR, frames);
+      l.peaks = lanePeaks(l);
     }
     const last = clips[clips.length - 1];
     if (last && last.end === have) clips = [...clips.slice(0, -1), { ...last, end: frames }];
@@ -277,8 +304,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   /** Lay a track's clip out again after it moved or its repeats changed. */
   function rebake(lane) {
     extendTake(clipEnd(lane.start, lane.loop.length, lane.repeats));
-    lane.data = bakeTrack(lane.loop, lane.start, lane.repeats, doc.lanes[0].data.length);
-    lane.peaks = buildPeaks(lane.data, PEAK_BUCKET);
+    const frames = doc.lanes[0].data.length;
+    lane.data = bakeTrack(lane.loop, lane.start, lane.repeats, frames);
+    lane.dataR = lane.loopR ? bakeTrack(lane.loopR, lane.start, lane.repeats, frames) : null;
+    lane.peaks = lanePeaks(lane);
     rendered = null;
   }
 
@@ -298,11 +327,11 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   function clipChanged(i, { live = false } = {}) {
     const lane = doc.lanes[i];
     rebake(lane);
-    if (!live && playing) {
+    if (!live && (playing || restartPending)) {
       const at = playhead;
       stop();
       playhead = at;
-      void play();
+      restartSoon();
     }
     if (!live) {
       scheduleMeasure();
@@ -804,22 +833,24 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     }
   }
 
-  /** One mono buffer per track, with the edits applied; rebuilt only when the edits change. */
+  /** One buffer per track (stereo for a stereo track), with the edits applied; rebuilt only when the edits change. */
   function renderedBuffers(c) {
     if (rendered?.clips === clips) return rendered.buffers;
-    const channels = render(
-      doc.lanes.map((l) => l.data),
-      clips,
-      Math.round(FADE_SECONDS * doc.rate),
-    );
-    const total = channels[0]?.length ?? 0;
-    const buffers = channels.map((ch) => {
-      const b = c.createBuffer(1, Math.max(1, total), doc.rate);
-      b.copyToChannel(ch, 0);
-      return b;
-    });
+    const buffers = laneBuffers(c, doc.lanes.map((_, i) => i), clips);
     rendered = { clips, buffers };
     return buffers;
+  }
+
+  /** The lanes, through the edits, as AudioBuffers in `c`: one per lane, with its own channel count. */
+  function laneBuffers(c, laneIdx, pieceClips) {
+    const fade = Math.round(FADE_SECONDS * doc.rate);
+    return laneIdx.map((i) => {
+      const chs = render(laneChannels(doc.lanes[i]), pieceClips, fade);
+      const len = chs[0]?.length ?? 0;
+      const b = c.createBuffer(chs.length, Math.max(1, len), doc.rate);
+      chs.forEach((ch, k) => b.copyToChannel(ch, k));
+      return b;
+    });
   }
 
   async function play({ noLoop = false } = {}) {
@@ -889,13 +920,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     playing = null;
     cancelAnimationFrame(raf);
     p.sources[0].onended = null;
-    for (const s of p.sources) {
-      try {
-        s.stop();
-      } catch {
-        // Already stopped.
-      }
-    }
+    // The whole chain, not just the sources: effects' LFOs would keep it running.
+    p.mix.dispose();
+    p.listen.disconnect();
     update();
   }
 
@@ -914,11 +941,31 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
    * playback is rebuilt from where it had got to, and the strips redrawn.
    */
   function chainChanged() {
-    const wasPlaying = Boolean(playing);
+    const wasPlaying = Boolean(playing) || restartPending;
     stop();
     renderMixer();
     scheduleMeasure();
-    if (wasPlaying) void play();
+    if (wasPlaying) restartSoon();
+  }
+
+  /**
+   * Start playback again shortly, from where it was. Removing five effects in
+   * a second rebuilds the chain once, after the last, not five times.
+   */
+  let restartPending = false;
+  let restartTimer = 0;
+  function restartSoon() {
+    restartPending = true;
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartPending = false;
+      void play();
+    }, 150);
+  }
+
+  function cancelRestart() {
+    restartPending = false;
+    clearTimeout(restartTimer);
   }
 
   function slider({ label, min, max, step, value, format, onInput, title }) {
@@ -1308,7 +1355,12 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     );
   }
 
-  const togglePlay = () => (playing ? stop() : void play());
+  const togglePlay = () => {
+    // Pressing pause during a pending restart means pause.
+    if (restartPending) return cancelRestart();
+    if (playing) stop();
+    else void play();
+  };
 
   /** Turn looping on or off; if it's playing, carry on from the same spot the new way. */
   function toggleLoop() {
@@ -1573,9 +1625,12 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
    * through the edits onto the take, save it as the take's next track file,
    * and add its lane. A track running past the end makes the take longer.
    */
-  async function addTrackAt(audio, at, label, sourceName) {
+  async function addTrackAt(audio, at, label, sourceName, audioR = null) {
     const n = doc.nextTrack++;
-    const lane = makeTrackLane({ label: label || `Track ${n}`, loop: audio.slice(), start: takeFrameAt(at), repeats: 1, sourceName }, doc.lanes[0].data.length);
+    const lane = makeTrackLane(
+      { label: label || `Track ${n}`, loop: audio.slice(), loopR: audioR ? audioR.slice() : null, start: takeFrameAt(at), repeats: 1, sourceName },
+      doc.lanes[0].data.length,
+    );
     doc.lanes.push(lane);
     rebake(lane);
     lane.path = await api.writeFile(doc.folder, `${doc.base} - Track ${n}`, trackBytes(lane));
@@ -1600,8 +1655,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       const name = p.split(/[\\/]/).pop();
       try {
         const audio = await decodeAny(await api.readFile(p), name, doc.rate);
-        // A stereo file comes in as two tracks, left and right.
-        for (let c = 0; c < audio.channels.length && c < 2; c++) await addTrackAt(audio.channels[c], at, "", audio.channels.length > 1 ? `${name} (${c ? "right" : "left"})` : name);
+        // One track per file: a stereo file stays stereo.
+        const [left, right] = audio.channels;
+        await addTrackAt(left, at, "", name, right ?? null);
       } catch (err) {
         showError(`Couldn't add ${name}: ${err?.message ?? err}`);
       }
@@ -1843,22 +1899,12 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
    * own, no pan; mute and solo don't apply) or two (the mix, with pan, mute
    * and solo). Reverb rings on past the end of the audio.
    */
-  async function renderThroughEffects(laneIdx, pieceClips, outChannels, { master = defaultMaster() } = {}) {
-    const datas = render(
-      laneIdx.map((i) => doc.lanes[i].data),
-      pieceClips,
-      Math.round(FADE_SECONDS * doc.rate),
-    );
-    const len = datas[0]?.length ?? 0;
-    const mixing = outChannels === 2;
+  async function renderThroughEffects(laneIdx, pieceClips, outChannels, { master = defaultMaster(), mixing = outChannels === 2 } = {}) {
+    const len = timelineLength(pieceClips);
     const fxs = laneIdx.map((i) => (mixing ? doc.fx[i] : { ...doc.fx[i], mute: false, solo: false }));
     const tail = Math.round(tailSeconds(fxs) * doc.rate);
     const ctx = new OfflineAudioContext(outChannels, Math.max(1, len + tail), doc.rate);
-    const buffers = datas.map((d) => {
-      const b = ctx.createBuffer(1, Math.max(1, len), doc.rate);
-      b.copyToChannel(d, 0);
-      return b;
-    });
+    const buffers = laneBuffers(ctx, laneIdx, pieceClips);
     // Only the stages that do something, so an untouched track comes out bit for bit.
     // A single track in a stereo mix plays in both ears at full level (no pan law), as streaming plays a mono song.
     // The master's gain goes in the graph; its limiter is the look-ahead brickwall (loudness.js), applied after,
@@ -1885,13 +1931,13 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       const separate = doc.lanes.length === 1 || els.separate.checked;
       // Each track on its own (mono, its own effects), or everything as one stereo mix.
       const outputs = separate
-        ? doc.lanes.map((l, i) => ({ suffix: doc.lanes.length > 1 ? l.label : "", lanes: [i], channels: 1 }))
-        : [{ suffix: "", lanes: doc.lanes.map((_, i) => i), channels: 2 }];
+        ? doc.lanes.map((l, i) => ({ suffix: doc.lanes.length > 1 ? l.label : "", lanes: [i], channels: l.dataR ? 2 : 1, mixing: false }))
+        : [{ suffix: "", lanes: doc.lanes.map((_, i) => i), channels: 2, mixing: true }];
       const written = [];
       for (let p = 0; p < pieces.length; p++) {
         for (const o of outputs) {
           // The master (gain, limiter) is for the stereo mix; a track exported on its own keeps its level.
-          const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels, { master: doc.master });
+          const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels, { master: doc.master, mixing: o.mixing });
           const name = [base, pieces.length > 1 ? `Part ${p + 1}` : "", o.suffix].filter(Boolean).join(" - ");
           if (mp3) {
             written.push(await api.writeMp3({ folder: doc.folder, base: name, channels: chs, rate: doc.rate, kbps: 320 }));

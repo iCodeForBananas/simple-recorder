@@ -304,7 +304,8 @@ export async function prepareEffects(ctx) {
 
 /** A worklet effect: { input, output, set } around one AudioWorkletNode with an `amount` param. */
 function workletEffect(ctx, name) {
-  const node = new AudioWorkletNode(ctx, name, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
+  const node = new AudioWorkletNode(ctx.__real ?? ctx, name, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
+  ctx.__track?.(node);
   return { input: node, output: node, set: (a, to) => to(node.parameters.get("amount"), a) };
 }
 
@@ -347,7 +348,21 @@ function lfo(ctx, param, rate, depth, type = "sine") {
 }
 
 /** A reverb's impulse: stereo decaying noise, the same every time so exports are repeatable. */
+/** Reverb impulses take a while to make and are large; one of each per context, shared by every chain. */
+const impulses = new WeakMap();
+function cachedImpulse(ctx, key, make) {
+  const real = ctx.__real ?? ctx;
+  let m = impulses.get(real);
+  if (!m) impulses.set(real, (m = new Map()));
+  if (!m.has(key)) m.set(key, make());
+  return m.get(key);
+}
+
 function impulse(ctx, seconds, decay, predelay = 0, bright = false) {
+  return cachedImpulse(ctx, `${seconds}|${decay}|${predelay}|${bright}`, () => makeImpulse(ctx, seconds, decay, predelay, bright));
+}
+
+function makeImpulse(ctx, seconds, decay, predelay, bright) {
   const len = Math.round(ctx.sampleRate * seconds);
   const pre = Math.round(ctx.sampleRate * predelay);
   const buf = ctx.createBuffer(2, len + pre, ctx.sampleRate);
@@ -373,6 +388,10 @@ function impulse(ctx, seconds, decay, predelay = 0, bright = false) {
 
 /** A spring tank: bright decaying noise with a fast flutter and a few "boing" repeats. */
 function springImpulse(ctx) {
+  return cachedImpulse(ctx, "spring", () => makeSpringImpulse(ctx));
+}
+
+function makeSpringImpulse(ctx) {
   const seconds = 2;
   const len = Math.round(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
@@ -855,7 +874,35 @@ export function defaultMaster() {
  * sources yourself. `chainIds` is each track's built effects, so live
  * playback can tell when the chain itself changed and needs rebuilding.
  */
-export function buildMix(ctx, buffers, fxList, destination, { full = false, pan = true, master = defaultMaster() } = {}) {
+/**
+ * A view of the context that remembers every node made through it, so a
+ * chain can be taken down completely: running LFOs stopped and every node
+ * disconnected. Without that, each rebuild of live playback left the old
+ * chain running (oscillators keep a chain alive), and quick changes piled up
+ * until the window ran out of memory.
+ */
+function tracking(ctx, made) {
+  return new Proxy(ctx, {
+    get(target, prop) {
+      if (prop === "__real") return target;
+      if (prop === "__track") return (node) => made.push(node);
+      const v = Reflect.get(target, prop, target);
+      if (typeof v !== "function") return v;
+      if (typeof prop === "string" && prop.startsWith("create") && prop !== "createBuffer" && prop !== "createPeriodicWave") {
+        return (...args) => {
+          const node = v.apply(target, args);
+          made.push(node);
+          return node;
+        };
+      }
+      return v.bind(target);
+    },
+  });
+}
+
+export function buildMix(realCtx, buffers, fxList, destination, { full = false, pan = true, master = defaultMaster() } = {}) {
+  const made = [];
+  const ctx = tracking(realCtx, made);
   // Master bus: left out entirely when it does nothing and nothing will change it.
   let bus = destination;
   const m = {};
@@ -892,5 +939,21 @@ export function buildMix(ctx, buffers, fxList, destination, { full = false, pan 
   };
   set(fxList);
   setMaster(master);
-  return { sources, set, setMaster, chainIds: chains.map((c) => c.ids) };
+  /** Stop and disconnect everything this mix made. */
+  const dispose = () => {
+    for (const n of made) {
+      try {
+        n.stop?.();
+      } catch {
+        // Never started, or already stopped.
+      }
+      try {
+        n.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+    made.length = 0;
+  };
+  return { sources, set, setMaster, dispose, chainIds: chains.map((c) => c.ids) };
 }
