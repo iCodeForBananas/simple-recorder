@@ -4,6 +4,7 @@ import {
   EQ_RANGE,
   PRESETS,
   eqCurve,
+  octaveShifter,
   activeEffects,
   audible,
   dbToGain,
@@ -132,5 +133,43 @@ describe("Equalizer", () => {
     const [e] = withPreset(defaultFx(), "bass").effects.filter((x) => x.type === "eq");
     expect(e.gains).toEqual({ bass: 3, mid: -3, high: 2, treble: 0 });
     expect(e.amount).toBe(100);
+  });
+});
+
+describe("Octave down", () => {
+  const rate = 48000;
+  const run = (freq, a, seconds = 1) => {
+    const step = octaveShifter(rate);
+    return Array.from({ length: rate * seconds }, (_, i) => step(Math.sin((2 * Math.PI * freq * i) / rate), a));
+  };
+  // The strongest frequency, by correlating against sines (after the first 0.2 s, once it's running).
+  const strength = (out, f) => {
+    let re = 0, im = 0;
+    for (let i = rate * 0.2; i < out.length; i++) {
+      re += out[i] * Math.cos((2 * Math.PI * f * i) / rate);
+      im += out[i] * Math.sin((2 * Math.PI * f * i) / rate);
+    }
+    return Math.hypot(re, im) / (out.length - rate * 0.2);
+  };
+
+  it("at 0 passes the sound through untouched", () => {
+    const step = octaveShifter(rate);
+    for (const x of [0.5, -0.25, 0.125]) expect(step(x, 0)).toBe(x);
+  });
+
+  it("at 100 plays a note an octave lower, and not the note itself", () => {
+    const out = run(220, 1);
+    expect(strength(out, 110)).toBeGreaterThan(0.3);
+    expect(strength(out, 220)).toBeLessThan(0.05);
+  });
+
+  it("at 50 has both", () => {
+    const out = run(220, 0.5);
+    expect(strength(out, 110)).toBeGreaterThan(0.15);
+    expect(strength(out, 220)).toBeGreaterThan(0.25);
+  });
+
+  it("the guitar-to-bass preset starts with it at full", () => {
+    expect(withPreset(defaultFx(), "guitarbass").effects[0]).toMatchObject({ type: "octave", amount: 100 });
   });
 });

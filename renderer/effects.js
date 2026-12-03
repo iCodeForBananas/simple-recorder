@@ -37,6 +37,8 @@ export const EFFECTS = {
   distortion: { label: "Distortion", group: "Drive & color", hint: "Heavy, fuzzy clipping" },
   bitcrusher: { label: "Bitcrusher", group: "Drive & color", hint: "Lo-fi digital grit: fewer bits, lower sample rate" },
   telephone: { label: "Telephone", group: "Drive & color", hint: "Thin, band-limited, old-radio sound" },
+  // Pitch
+  octave: { label: "Octave down", group: "Pitch", hint: "Adds a copy an octave lower; at 100 only the low copy, so a guitar plays bass" },
   // Modulation
   chorus: { label: "Chorus", group: "Modulation", hint: "Shimmering, slightly detuned second copy" },
   flanger: { label: "Flanger", group: "Modulation", hint: "Sweeping jet-plane whoosh" },
@@ -66,6 +68,8 @@ export const PRESETS = [
   { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["compressor", 30], ["brightness", 30], ["room", 25]] },
   { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["overdrive", 35], ["presence", 30], ["slapback", 20], ["spring", 20]] },
   { key: "bass", label: "Bass", effects: [["highcut", 30], ["eq", { bass: 3, mid: -3, high: 2, treble: 0 }], ["compressor", 60], ["tape", 30]] },
+  // A guitar an octave down is a bass's range (low E 82 Hz becomes 41 Hz); the rest takes off the guitar's bite and adds a bass's weight.
+  { key: "guitarbass", label: "Guitar to bass", effects: [["octave", 100], ["highcut", 75], ["eq", { bass: 5, mid: -2, high: -4, treble: -6 }], ["compressor", 60], ["tape", 25]] },
   { key: "piano", label: "Piano / keys", effects: [["lowcut", 20], ["mud", 25], ["compressor", 25], ["brightness", 15], ["hall", 25]] },
   { key: "lofi", label: "Lo-fi", effects: [["highcut", 45], ["bitcrusher", 25], ["tape", 50], ["telephone", 30], ["room", 20]] },
   { key: "ambient", label: "Ambient wash", effects: [["chorus", 30], ["tapeecho", 30], ["cathedral", 45]] },
@@ -221,11 +225,94 @@ export function panLabel(pan) {
 // ---------- Graph ----------
 
 /**
- * Gate, de-esser and bitcrusher need sample-by-sample work Web Audio has no
- * node for, so they're AudioWorklet processors. Each has an `amount` (0..1);
- * at 0 the sound passes through untouched.
+ * The octave-down shifter, one channel: returns `step(x, a)`, which takes a
+ * sample in and gives one out, with `a` (0..1) blending dry into an octave
+ * lower.
+ *
+ * A read head moves through a delay line at half speed, so it falls behind;
+ * before it falls too far, a new head starts nearer the present and the old
+ * one crossfades into it over 10 ms. Where the new head starts is chosen by
+ * matching its audio to the old head's, so the two are in step through the
+ * fade and nothing cancels or warbles. It works on chords as well as single
+ * notes (best on single notes), and runs 15 to 40 ms behind.
+ *
+ * Self-contained, because it's put into the worklet as source; exported so
+ * effects.test.mjs can run it.
+ */
+export function octaveShifter(sampleRate) {
+  const ms = (t) => Math.round((t * sampleRate) / 1000);
+  const fade = ms(10); // output samples a crossfade lasts
+  const seg = Math.ceil(fade / 2) + 2; // input samples a head reads during one
+  const search = ms(15); // the longest period matched: below a guitar's low E
+  const minD = seg + 2;
+  const maxD = ms(40);
+  const len = 1 << Math.ceil(Math.log2(maxD + seg + 4));
+  const mask = len - 1;
+  const buf = new Float32Array(len);
+  let w = 0;
+  let dA = minD;
+  let dB = 0;
+  let f = -1; // the crossfade's progress, −1 when there isn't one
+  const read = (delay) => {
+    const pos = w - delay;
+    const i = Math.floor(pos);
+    const t = pos - i;
+    return buf[i & mask] * (1 - t) + buf[(i + 1) & mask] * t;
+  };
+  // The delay, from minD to minD + search, whose next `seg` samples look most like the old head's.
+  const match = () => {
+    const posA = w - dA;
+    const iA = Math.floor(posA);
+    let best = minD;
+    let bestScore = -Infinity;
+    for (let d = minD; d < minD + search; d++) {
+      const iB = w - d;
+      let dot = 0;
+      let energy = 1e-9;
+      for (let k = 0; k < seg; k += 2) {
+        const b = buf[(iB + k) & mask];
+        dot += buf[(iA + k) & mask] * b;
+        energy += b * b;
+      }
+      const score = dot / Math.sqrt(energy);
+      if (score > bestScore) {
+        bestScore = score;
+        best = d;
+      }
+    }
+    return best - (posA - iA);
+  };
+  return (x, a) => {
+    buf[w & mask] = x;
+    if (f < 0 && dA >= maxD - fade / 2) {
+      dB = match();
+      f = 0;
+    }
+    let low;
+    if (f >= 0) {
+      const g = 0.5 - 0.5 * Math.cos((Math.PI * f) / fade);
+      low = read(dA) * (1 - g) + read(dB) * g;
+      dB += 0.5;
+      if (++f >= fade) {
+        dA = dB - 0.5;
+        f = -1;
+      }
+    } else low = read(dA);
+    dA += 0.5; // half a sample further behind each sample: half speed, an octave down
+    w++;
+    if (a === 0) return x;
+    // Equal power: half way is both at about −3 dB, full is the low copy alone.
+    return x * Math.cos((a * Math.PI) / 2) + low * Math.sin((a * Math.PI) / 2);
+  };
+}
+
+/**
+ * Gate, de-esser, bitcrusher and octave need sample-by-sample work Web Audio
+ * has no node for, so they're AudioWorklet processors. Each has an `amount`
+ * (0..1); at 0 the sound passes through untouched.
  */
 const WORKLET = `
+const octaveShifter = ${octaveShifter.toString()};
 const db = (v) => Math.pow(10, v / 20);
 class Gate extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
@@ -284,7 +371,22 @@ class Bitcrusher extends AudioWorkletProcessor {
     return true;
   }
 }
+class Octave extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
+  constructor() { super(); this.ch = []; }
+  process([input], [output], { amount }) {
+    const a = amount[0];
+    for (let c = 0; c < output.length; c++) {
+      const src = input[c] || input[0];
+      if (!src) { output[c].fill(0); continue; }
+      const step = (this.ch[c] ||= octaveShifter(sampleRate));
+      for (let i = 0; i < src.length; i++) output[c][i] = step(src[i], a);
+    }
+    return true;
+  }
+}
 registerProcessor("fx-gate", Gate);
+registerProcessor("fx-octave", Octave);
 registerProcessor("fx-deesser", DeEsser);
 registerProcessor("fx-bitcrusher", Bitcrusher);
 `;
@@ -694,6 +796,8 @@ function buildEffect(ctx, type) {
       return workletEffect(ctx, "fx-deesser");
     case "bitcrusher":
       return workletEffect(ctx, "fx-bitcrusher");
+    case "octave":
+      return workletEffect(ctx, "fx-octave");
     case "tape": {
       const d = driveEffect(ctx, 1.5, { drive: (a) => 0.6 + 1.4 * a, wet: (a) => a, toneHz: 11000 });
       const lo = filter(ctx, "lowshelf", 120);
