@@ -39,6 +39,7 @@ export const EFFECTS = {
   telephone: { label: "Telephone", group: "Drive & color", hint: "Thin, band-limited, old-radio sound" },
   // Pitch
   octave: { label: "Octave down", group: "Pitch", hint: "Adds a copy an octave lower; at 100 only the low copy, so a guitar plays bass" },
+  pitch: { label: "Pitch shift", group: "Pitch", hint: "Moves the whole track up or down by any interval, up to two octaves", semitones: true },
   // Modulation
   chorus: { label: "Chorus", group: "Modulation", hint: "Shimmering, slightly detuned second copy" },
   flanger: { label: "Flanger", group: "Modulation", hint: "Sweeping jet-plane whoosh" },
@@ -89,6 +90,21 @@ export const EQ = [
 ];
 export const EQ_RANGE = 12;
 
+/** Pitch shift's range, in semitones each way. */
+export const PITCH_RANGE = 24;
+const INTERVALS = ["unison", "minor 2nd", "major 2nd", "minor 3rd", "major 3rd", "4th", "tritone", "5th", "minor 6th", "major 6th", "minor 7th", "major 7th"];
+
+/** "0", "+7 · 5th", "−3 · minor 3rd", "+12 · octave", "−19 · octave + 5th", "+24 · 2 octaves" */
+export function intervalLabel(semitones) {
+  const n = Math.abs(semitones);
+  if (n === 0) return "0";
+  const octaves = Math.floor(n / 12);
+  const rest = n % 12;
+  const oct = octaves === 1 ? "octave" : `${octaves} octaves`;
+  const name = octaves === 0 ? INTERVALS[rest] : rest === 0 ? oct : `${oct} + ${INTERVALS[rest]}`;
+  return `${semitones > 0 ? "+" : "−"}${n} · ${name}`;
+}
+
 let nextEffectId = 1;
 const effect = (type, amount = 50) => {
   // The Equalizer has its band gains instead of one amount; `amount` is how much of them applies (100: all).
@@ -97,9 +113,12 @@ const effect = (type, amount = 50) => {
     if (amount && typeof amount === "object") for (const b of EQ) gains[b.key] = clampDb(amount[b.key] ?? 0);
     return { id: nextEffectId++, type, amount: 100, gains };
   }
+  // Pitch shift has its interval in semitones instead; it starts at 0, so it does nothing until moved.
+  if (type === "pitch") return { id: nextEffectId++, type, amount: 100, semitones: clampSemitones(amount && typeof amount === "object" ? amount.semitones : 0) };
   return { id: nextEffectId++, type, amount: Math.max(0, Math.min(100, amount)) };
 };
 const clampDb = (v) => Math.max(-EQ_RANGE, Math.min(EQ_RANGE, Number(v) || 0));
+const clampSemitones = (v) => Math.max(-PITCH_RANGE, Math.min(PITCH_RANGE, Math.round(Number(v) || 0)));
 
 /** A track's settings with nothing applied. `pan` is -1 (left) to 1 (right). */
 export function defaultFx(pan = 0) {
@@ -132,7 +151,9 @@ export const dbToGain = (db) => Math.pow(10, db / 20);
 
 /** The effects that do something (amount above 0): export leaves the rest out, so an untouched track is bit-exact. */
 export function activeEffects(fx) {
-  return fx.effects.filter((e) => e.amount > 0 && EFFECTS[e.type] && (e.type !== "eq" || EQ.some((b) => (e.gains?.[b.key] ?? 0) !== 0)));
+  return fx.effects.filter(
+    (e) => e.amount > 0 && EFFECTS[e.type] && (e.type !== "eq" || EQ.some((b) => (e.gains?.[b.key] ?? 0) !== 0)) && (e.type !== "pitch" || clampSemitones(e.semitones) !== 0),
+  );
 }
 
 /**
@@ -225,32 +246,33 @@ export function panLabel(pan) {
 // ---------- Graph ----------
 
 /**
- * The octave-down shifter, one channel: returns `step(x, a)`, which takes a
- * sample in and gives one out, with `a` (0..1) blending dry into an octave
- * lower.
+ * A pitch shifter, one channel: returns `step(x, a, ratio)`, which takes a
+ * sample in and gives one out, `ratio` times the pitch (0.5 an octave down,
+ * 2 an octave up), with `a` (0..1) blending dry into shifted.
  *
- * A read head moves through a delay line at half speed, so it falls behind;
- * before it falls too far, a new head starts nearer the present and the old
- * one crossfades into it over 10 ms. Where the new head starts is chosen by
- * matching its audio to the old head's, so the two are in step through the
- * fade and nothing cancels or warbles. It works on chords as well as single
- * notes (best on single notes), and runs 15 to 40 ms behind.
+ * A read head moves through a delay line at `ratio` speed, so it drifts
+ * behind (lower) or catches up (higher); before it drifts too far, a new
+ * head starts at the other end and the old one crossfades into it over
+ * 10 ms. Where the new head starts is chosen by matching the audio just
+ * before it to the audio just before the old one, so the two are in step
+ * through the fade and nothing cancels or warbles. It works on chords as well
+ * as single notes (best on single notes), and runs a few tens of ms behind.
  *
  * Self-contained, because it's put into the worklet as source; exported so
  * effects.test.mjs can run it.
  */
-export function octaveShifter(sampleRate) {
+export function pitchShifter(sampleRate) {
   const ms = (t) => Math.round((t * sampleRate) / 1000);
   const fade = ms(10); // output samples a crossfade lasts
-  const seg = Math.ceil(fade / 2) + 2; // input samples a head reads during one
+  const ctx = ms(5); // input samples compared when matching
   const search = ms(15); // the longest period matched: below a guitar's low E
-  const minD = seg + 2;
-  const maxD = ms(40);
-  const len = 1 << Math.ceil(Math.log2(maxD + seg + 4));
+  const span = ms(20); // how far, at least, a head drifts between handovers
+  const minD = 2;
+  const len = 1 << Math.ceil(Math.log2(ms(150)));
   const mask = len - 1;
   const buf = new Float32Array(len);
   let w = 0;
-  let dA = minD;
+  let dA = minD + search;
   let dB = 0;
   let f = -1; // the crossfade's progress, −1 when there isn't one
   const read = (delay) => {
@@ -259,19 +281,19 @@ export function octaveShifter(sampleRate) {
     const t = pos - i;
     return buf[i & mask] * (1 - t) + buf[(i + 1) & mask] * t;
   };
-  // The delay, from minD to minD + search, whose next `seg` samples look most like the old head's.
-  const match = () => {
+  // The delay, from `lo` to `lo + search`, whose last `ctx` samples look most like the old head's.
+  const match = (lo) => {
     const posA = w - dA;
     const iA = Math.floor(posA);
-    let best = minD;
+    let best = lo;
     let bestScore = -Infinity;
-    for (let d = minD; d < minD + search; d++) {
+    for (let d = lo; d < lo + search; d++) {
       const iB = w - d;
       let dot = 0;
       let energy = 1e-9;
-      for (let k = 0; k < seg; k += 2) {
-        const b = buf[(iB + k) & mask];
-        dot += buf[(iA + k) & mask] * b;
+      for (let k = 1; k <= ctx; k += 2) {
+        const b = buf[(iB - k) & mask];
+        dot += buf[(iA - k) & mask] * b;
         energy += b * b;
       }
       const score = dot / Math.sqrt(energy);
@@ -282,27 +304,33 @@ export function octaveShifter(sampleRate) {
     }
     return best - (posA - iA);
   };
-  return (x, a) => {
+  return (x, a, ratio) => {
     buf[w & mask] = x;
-    if (f < 0 && dA >= maxD - fade / 2) {
-      dB = match();
-      f = 0;
+    const drift = 1 - ratio; // how much further behind each head gets per sample
+    const travel = fade * Math.abs(drift); // how far a head drifts during a crossfade
+    const top = minD + search + span + travel;
+    if (f < 0) {
+      // Lower: the head has fallen far behind, start one near the present. Higher: it has caught up, start one far back.
+      if (drift > 0 && dA >= top) dB = match(minD);
+      else if (drift < 0 && dA <= minD + travel) dB = match(top);
+      if (dB) f = 0;
     }
-    let low;
+    let out;
     if (f >= 0) {
       const g = 0.5 - 0.5 * Math.cos((Math.PI * f) / fade);
-      low = read(dA) * (1 - g) + read(dB) * g;
-      dB += 0.5;
+      out = read(dA) * (1 - g) + read(dB) * g;
+      dB += drift;
       if (++f >= fade) {
-        dA = dB - 0.5;
+        dA = dB - drift;
+        dB = 0;
         f = -1;
       }
-    } else low = read(dA);
-    dA += 0.5; // half a sample further behind each sample: half speed, an octave down
+    } else out = read(dA);
+    dA += drift;
     w++;
-    if (a === 0) return x;
-    // Equal power: half way is both at about −3 dB, full is the low copy alone.
-    return x * Math.cos((a * Math.PI) / 2) + low * Math.sin((a * Math.PI) / 2);
+    if (a === 0 || ratio === 1) return x;
+    // Equal power: half way is both at about −3 dB, full is the shifted copy alone.
+    return x * Math.cos((a * Math.PI) / 2) + out * Math.sin((a * Math.PI) / 2);
   };
 }
 
@@ -312,7 +340,7 @@ export function octaveShifter(sampleRate) {
  * (0..1); at 0 the sound passes through untouched.
  */
 const WORKLET = `
-const octaveShifter = ${octaveShifter.toString()};
+const pitchShifter = ${pitchShifter.toString()};
 const db = (v) => Math.pow(10, v / 20);
 class Gate extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
@@ -371,22 +399,28 @@ class Bitcrusher extends AudioWorkletProcessor {
     return true;
   }
 }
-class Octave extends AudioWorkletProcessor {
-  static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
+class Pitch extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 },
+      { name: "ratio", defaultValue: 1, minValue: 0.25, maxValue: 4 },
+    ];
+  }
   constructor() { super(); this.ch = []; }
-  process([input], [output], { amount }) {
+  process([input], [output], { amount, ratio }) {
     const a = amount[0];
+    const r = ratio[0];
     for (let c = 0; c < output.length; c++) {
       const src = input[c] || input[0];
       if (!src) { output[c].fill(0); continue; }
-      const step = (this.ch[c] ||= octaveShifter(sampleRate));
-      for (let i = 0; i < src.length; i++) output[c][i] = step(src[i], a);
+      const step = (this.ch[c] ||= pitchShifter(sampleRate));
+      for (let i = 0; i < src.length; i++) output[c][i] = step(src[i], a, r);
     }
     return true;
   }
 }
 registerProcessor("fx-gate", Gate);
-registerProcessor("fx-octave", Octave);
+registerProcessor("fx-pitch", Pitch);
 registerProcessor("fx-deesser", DeEsser);
 registerProcessor("fx-bitcrusher", Bitcrusher);
 `;
@@ -797,7 +831,25 @@ function buildEffect(ctx, type) {
     case "bitcrusher":
       return workletEffect(ctx, "fx-bitcrusher");
     case "octave":
-      return workletEffect(ctx, "fx-octave");
+    case "pitch": {
+      const node = new AudioWorkletNode(ctx, "fx-pitch", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
+      const amount = node.parameters.get("amount");
+      const ratio = node.parameters.get("ratio");
+      return {
+        input: node,
+        output: node,
+        set: (a, to, e) => {
+          if (type === "octave") {
+            to(amount, a);
+            to(ratio, 0.5);
+          } else {
+            // Set outright, not glided: a gliding ratio would sweep the pitch.
+            amount.value = a;
+            ratio.value = Math.pow(2, clampSemitones(e?.semitones) / 12);
+          }
+        },
+      };
+    }
     case "tape": {
       const d = driveEffect(ctx, 1.5, { drive: (a) => 0.6 + 1.4 * a, wet: (a) => a, toneHz: 11000 });
       const lo = filter(ctx, "lowshelf", 120);

@@ -27,7 +27,7 @@ import {
   wholeClip,
 } from "./edit.js";
 import { BIT_DEPTHS, addChunks, decodeWav, encodeFrames, readChunks, safeFileName, wavHeader } from "./wav.js";
-import { EFFECTS, EQ, EQ_RANGE, PRESETS, activeEffects, buildMix, eqCurve, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
+import { EFFECTS, EQ, EQ_RANGE, PITCH_RANGE, PRESETS, activeEffects, intervalLabel, buildMix, eqCurve, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 import { refreshTip } from "./tips.js";
@@ -1068,6 +1068,54 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   }
 
   /**
+   * Pitch shift's row: one slider, a semitone a step, from two octaves down
+   * to two up, centred on 0, with the interval named. Double-click for 0.
+   */
+  function pitchRow(e, fx, i, showCount) {
+    const info = EFFECTS.pitch;
+    const row = el("div", "fx-row pitch-row");
+    row.title = `${info.hint}. Double-click the slider for 0`;
+    const name = el("span", "fx-name", info.label);
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = String(-PITCH_RANGE);
+    input.max = String(PITCH_RANGE);
+    input.step = "1";
+    input.setAttribute("aria-label", `${info.label} in semitones`);
+    const value = el("span", "fx-amount pitch-value");
+    value.title = "Semitones up or down, and the interval";
+    const paint = () => {
+      const v = e.semitones;
+      input.value = String(v);
+      value.textContent = intervalLabel(v);
+      row.classList.toggle("off", v === 0);
+      // The fill runs from the middle (0) to the thumb.
+      const pos = ((v + PITCH_RANGE) / (2 * PITCH_RANGE)) * 100;
+      input.style.setProperty("--from", `${Math.min(50, pos)}%`);
+      input.style.setProperty("--to", `${Math.max(50, pos)}%`);
+    };
+    const set = (v) => {
+      e.semitones = v;
+      paint();
+      showCount();
+      fxChanged();
+    };
+    input.addEventListener("input", () => set(Number(input.value)));
+    input.addEventListener("dblclick", () => set(0));
+    const remove = el("button", "fx-remove", "×");
+    remove.type = "button";
+    remove.title = `Remove ${info.label}`;
+    remove.setAttribute("aria-label", `Remove ${info.label}`);
+    remove.addEventListener("click", () => {
+      doc.fx[i] = withoutEffect(fx, e.id);
+      chainChanged();
+    });
+    paint();
+    row.append(name, input, value, remove);
+    return row;
+  }
+
+  /**
    * The Equalizer's row: its curve, and a slider per band (Bass, Mid, High,
    * Treble) from −12 to +12 dB, centred on 0. Double-click a band, or Flat,
    * to put it back.
@@ -1271,6 +1319,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
           const info = EFFECTS[e.type];
           if (e.type === "eq") {
             list.append(eqRow(e, fx, i, showCount));
+            continue;
+          }
+          if (e.type === "pitch") {
+            list.append(pitchRow(e, fx, i, showCount));
             continue;
           }
           const row = el("div", "fx-row");

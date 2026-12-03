@@ -1443,6 +1443,26 @@ h2[data-pop]::after {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
 }
 
+/* Pitch shift: a wider readout for the interval, and a centre-zero fill like the Equalizer's. */
+.fx-row.pitch-row {
+  grid-template-columns: 120px 1fr 150px 28px;
+}
+
+.pitch-value {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-row.pitch-row input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--raised) var(--from, 50%),
+    var(--accent) var(--from, 50%),
+    var(--accent) var(--to, 50%),
+    var(--raised) var(--to, 50%)
+  );
+}
+
 .eq-row.off .eq-curve {
   opacity: 0.6;
 }
