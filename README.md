@@ -55,10 +55,13 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   an Effects accordion: add effects one at a time, each with a wide 0 to 100
   slider, or start from a preset chain (lead vocal, backing vocals, rap
   vocal, acoustic and electric guitar, bass, guitar to bass, piano, lo-fi,
-  ambient, big and wide). The effects:
+  ambient, big and wide, and singer-songwriter chains: Hayd-style intimate
+  guitar and breathy vocal, Ed Sheeran-style bright strum, loop pedal guitar
+  and doubled vocal, warm fingerstyle, big ballad vocal). The effects:
   - EQ & tone: equalizer (bass 100 Hz, mid 800 Hz, high 3.5 kHz, treble
     10 kHz, each ±12 dB, with its curve drawn as you move them), low cut, high
-    cut, clean up mud, warmth, presence, brightness, air
+    cut, clean up mud, acoustic body, warmth, presence, brightness, string
+    sparkle, air
   - Dynamics: compressor, parallel compression, limiter, noise gate, de-esser
   - Drive & color: tape, saturation, overdrive, distortion, bitcrusher, telephone
   - Pitch: octave down (an octave-lower copy blended in; at 100 only that,
@@ -67,8 +70,8 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
     blur), and pitch shift (any interval, a semitone at a time, up to two
     octaves up or down, with the interval named: "+7 · 5th")
   - Modulation: chorus, flanger, phaser, vibrato, tremolo, auto-pan
-  - Delay: doubler, slapback, echo, ping-pong, tape echo
-  - Reverb: room, plate, hall, spring, cathedral
+  - Delay: doubler, slapback, echo, dotted echo, ping-pong, tape echo
+  - Reverb: room, warm chamber, plate, hall, spring, cathedral
 - Export writes new WAVs next to the take, never changing it, as 32-bit float
   unless you pick otherwise: a file per track (each with its own effects; the
   default for inputs recorded separately) or one stereo mix (with pan, mute

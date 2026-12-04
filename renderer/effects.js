@@ -20,6 +20,8 @@ export const EFFECTS = {
   lowcut: { label: "Low cut", group: "EQ & tone", hint: "Removes rumble and boom below 20–200 Hz" },
   highcut: { label: "High cut", group: "EQ & tone", hint: "Rolls off the top end, from 20 kHz down to 2 kHz" },
   mud: { label: "Clean up mud", group: "EQ & tone", hint: "Cuts the boxy build-up around 300 Hz" },
+  body: { label: "Acoustic body", group: "EQ & tone", hint: "Fills out a thin acoustic or voice around 180 Hz" },
+  sparkle: { label: "String sparkle", group: "EQ & tone", hint: "Shimmer on strummed strings and breathy vocals, around 7 kHz" },
   warmth: { label: "Warmth", group: "EQ & tone", hint: "Adds body in the lows and softens the highs" },
   presence: { label: "Presence", group: "EQ & tone", hint: "Brings a voice or guitar forward, around 3 kHz" },
   brightness: { label: "Brightness", group: "EQ & tone", hint: "Adds top end above 6 kHz" },
@@ -51,10 +53,12 @@ export const EFFECTS = {
   doubler: { label: "Doubler", group: "Delay", hint: "Sounds like two takes, spread left and right" },
   slapback: { label: "Slapback delay", group: "Delay", hint: "One quick echo, rockabilly style", tail: 0.6 },
   echo: { label: "Echo", group: "Delay", hint: "Repeating echoes that fade out", tail: 3 },
+  dotted: { label: "Dotted echo", group: "Delay", hint: "Soft, dark repeats spread left and right; the loop-pedal pop sound", tail: 3 },
   pingpong: { label: "Ping-pong delay", group: "Delay", hint: "Echoes bouncing between left and right", tail: 3 },
   tapeecho: { label: "Tape echo", group: "Delay", hint: "Warm, darkening, slightly gritty repeats", tail: 3.5 },
   // Reverb
   room: { label: "Room reverb", group: "Reverb", hint: "A small room around the sound", tail: 1.2 },
+  chamber: { label: "Warm chamber", group: "Reverb", hint: "A soft, dark, close reverb that waits for the words to finish", tail: 2 },
   plate: { label: "Plate reverb", group: "Reverb", hint: "Bright, smooth studio reverb, classic on vocals", tail: 2.2 },
   hall: { label: "Hall reverb", group: "Reverb", hint: "A concert hall with a long tail", tail: 3.5 },
   spring: { label: "Spring reverb", group: "Reverb", hint: "The twangy reverb in guitar amps", tail: 2 },
@@ -67,6 +71,14 @@ export const PRESETS = [
   { key: "backing", label: "Backing vocals", effects: [["lowcut", 50], ["deesser", 40], ["compressor", 45], ["highcut", 20], ["doubler", 40], ["hall", 35]] },
   { key: "rap", label: "Rap vocal", effects: [["lowcut", 45], ["gate", 20], ["deesser", 35], ["compressor", 65], ["presence", 45], ["slapback", 15], ["room", 10]] },
   { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["compressor", 30], ["brightness", 30], ["room", 25]] },
+  // Singer-songwriter sounds: soft and close (Hayd), bright and wide (Ed Sheeran).
+  { key: "haydguitar", label: "Hayd-style intimate guitar", effects: [["lowcut", 25], ["mud", 35], ["body", 25], ["compressor", 30], ["warmth", 25], ["chamber", 30]] },
+  { key: "haydvocal", label: "Hayd-style breathy vocal", effects: [["lowcut", 45], ["mud", 30], ["deesser", 45], ["compressor", 55], ["air", 45], ["sparkle", 20], ["chamber", 35]] },
+  { key: "edstrum", label: "Ed Sheeran-style bright strum", effects: [["lowcut", 40], ["mud", 50], ["compressor", 55], ["presence", 35], ["sparkle", 40], ["chorus", 15], ["plate", 15]] },
+  { key: "edloop", label: "Ed Sheeran-style loop pedal guitar", effects: [["lowcut", 35], ["mud", 45], ["parallel", 40], ["presence", 30], ["sparkle", 30], ["doubler", 30], ["dotted", 20], ["hall", 20]] },
+  { key: "edvocal", label: "Ed Sheeran-style doubled vocal", effects: [["lowcut", 50], ["mud", 25], ["deesser", 40], ["compressor", 65], ["presence", 45], ["air", 30], ["doubler", 30], ["slapback", 15], ["plate", 20]] },
+  { key: "fingerstyle", label: "Warm fingerstyle", effects: [["lowcut", 20], ["body", 30], ["compressor", 25], ["warmth", 35], ["highcut", 10], ["room", 25]] },
+  { key: "ballad", label: "Big ballad vocal", effects: [["lowcut", 45], ["deesser", 40], ["compressor", 55], ["presence", 35], ["air", 35], ["dotted", 25], ["hall", 40]] },
   { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["overdrive", 35], ["presence", 30], ["slapback", 20], ["spring", 20]] },
   { key: "bass", label: "Bass", effects: [["highcut", 30], ["eq", { bass: 3, mid: -3, high: 2, treble: 0 }], ["compressor", 60], ["tape", 30]] },
   // A guitar an octave down is a bass's range (low E 82 Hz becomes 41 Hz); the rest takes off the guitar's bite and adds a bass's weight.
@@ -622,6 +634,14 @@ function buildEffect(ctx, type) {
         },
       };
     }
+    case "body": {
+      const f = filter(ctx, "peaking", 180, 1.1);
+      return { input: f, output: f, set: (a, to) => to(f.gain, 6 * a) };
+    }
+    case "sparkle": {
+      const f = filter(ctx, "peaking", 7000, 0.7);
+      return { input: f, output: f, set: (a, to) => to(f.gain, 7 * a) };
+    }
     case "presence": {
       const f = filter(ctx, "peaking", 3200, 0.9);
       return { input: f, output: f, set: (a, to) => to(f.gain, 7 * a) };
@@ -767,10 +787,35 @@ function buildEffect(ctx, type) {
         (a) => (slap ? 0.7 : 0.55) * a,
       );
     }
+    case "dotted":
+      return parallel(
+        ctx,
+        (inp) => {
+          // 375 ms (a dotted eighth at 120 BPM), the repeats alternating sides and getting darker.
+          const out = ctx.createGain();
+          const left = ctx.createDelay(1);
+          const right = ctx.createDelay(1);
+          left.delayTime.value = right.delayTime.value = 0.375;
+          const tone = filter(ctx, "lowpass", 3200, 0.7);
+          const fb = ctx.createGain();
+          fb.gain.value = 0.35;
+          const pl = ctx.createStereoPanner();
+          const pr = ctx.createStereoPanner();
+          pl.pan.value = -0.6;
+          pr.pan.value = 0.6;
+          inp.connect(left).connect(tone);
+          tone.connect(pl).connect(out);
+          tone.connect(right).connect(pr).connect(out);
+          right.connect(fb).connect(left);
+          return out;
+        },
+        (a) => 0.6 * a,
+      );
     case "room":
+    case "chamber":
     case "plate":
     case "hall": {
-      const spec = { room: [1.2, 4, 0.005, false], plate: [2.2, 3, 0.01, true], hall: [3.5, 2.5, 0.03, false] }[type];
+      const spec = { room: [1.2, 4, 0.005, false], chamber: [2, 3.5, 0.03, false], plate: [2.2, 3, 0.01, true], hall: [3.5, 2.5, 0.03, false] }[type];
       return parallel(
         ctx,
         (inp) => {

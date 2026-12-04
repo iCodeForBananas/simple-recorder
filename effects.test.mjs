@@ -66,6 +66,24 @@ describe("effect chain", () => {
   });
 });
 
+describe("singer-songwriter presets", () => {
+  it("has the Hayd and Ed Sheeran chains for guitar and vocal", () => {
+    for (const key of ["haydguitar", "haydvocal", "edstrum", "edloop", "edvocal", "fingerstyle", "ballad"]) {
+      expect(PRESETS.find((p) => p.key === key), key).toBeTruthy();
+    }
+  });
+
+  it("preset keys are unique", () => {
+    const keys = PRESETS.map((p) => p.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("the new echo and reverb ring on after the audio", () => {
+    expect(tailSeconds([withPreset(defaultFx(), "ballad")])).toBeGreaterThanOrEqual(3);
+    expect(tailSeconds([withPreset(defaultFx(), "haydguitar")])).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe("activeEffects and tailSeconds", () => {
   it("leaves out effects at 0", () => {
     const fx = withEffect(withEffect(defaultFx(), "air"), "hall");
