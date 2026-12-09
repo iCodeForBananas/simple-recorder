@@ -19,6 +19,15 @@ contextBridge.exposeInMainWorld("recorder", {
   writeMp3: (job) => ipcRenderer.invoke("mp3:write", job),
   overwriteTrack: (path, bytes) => ipcRenderer.invoke("track:overwrite", path, bytes),
   writeFile: (folder, base, bytes) => ipcRenderer.invoke("file:write", folder, base, bytes),
+  readProject: (folder, base) => ipcRenderer.invoke("project:read", folder, base),
+  writeProject: (folder, base, text) => ipcRenderer.invoke("project:write", folder, base, text),
+  /** Waits for the write: for saving as the window closes. */
+  writeProjectSync: (folder, base, text) => {
+    const err = ipcRenderer.sendSync("project:write-sync", folder, base, text);
+    if (err) throw new Error(err);
+  },
+  renameProject: (folder, from, to) => ipcRenderer.invoke("project:rename", folder, from, to),
+  trashProject: (folder, base) => ipcRenderer.invoke("project:trash", folder, base),
   asioList: () => ipcRenderer.invoke("asio:list"),
   asioOpen: (opts) => ipcRenderer.invoke("asio:open", opts),
   asioClose: () => ipcRenderer.invoke("asio:close"),

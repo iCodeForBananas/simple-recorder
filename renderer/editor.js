@@ -31,6 +31,7 @@ import { EFFECTS, EQ, EQ_RANGE, PRESETS, activeEffects, buildMix, eqCurve, prepa
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 import { refreshTip } from "./tips.js";
+import { restoreProject, serializeProject } from "./project.js";
 
 const RULER = 24;
 const LOUD_H = 96; // the loudness lane under the waveforms
@@ -196,13 +197,37 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     selection = null;
     rendered = null;
 
+    // The take's project, if it was edited before: pick up where that left off.
+    let project = null;
+    try {
+      const text = await api.readProject(folder, base);
+      if (text) project = restoreProject(text, { labels: lanes.map((l) => l.label), frames, rate });
+    } catch {
+      // No project that can be read: the take opens untouched.
+    }
+    if (project) {
+      doc.fx = project.fx.map((fx) => fx ?? defaultFx());
+      doc.master = project.master;
+      if (project.clips) {
+        clips = project.clips;
+        undoStack = project.undo;
+        redoStack = project.redo;
+        playhead = project.playhead;
+        selection = project.selection;
+      }
+    }
+    effectsOpen.clear();
+
     // Export at the highest quality there is: 32-bit float keeps every bit the
     // interface captured, and nothing the edit does can clip it.
+    const exportAs = project?.exportAs ?? {};
     els.bits.value = "32";
+    if (exportAs.bits && [...els.bits.options].some((o) => o.value === exportAs.bits)) els.bits.value = exportAs.bits;
     els.title.textContent = base;
     showInfo();
-    els.name.value = `${base} edit`;
-    els.separate.checked = doc.fromSeparateFiles;
+    els.name.value = exportAs.name || `${base} edit`;
+    els.separate.checked = exportAs.separate ?? doc.fromSeparateFiles;
+    els.eachPart.checked = Boolean(exportAs.eachPart);
     els.separateWrap.hidden = lanes.length < 2;
 
     els.view.hidden = false;
@@ -210,11 +235,87 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     renderMixer();
     renderMaster();
     fit();
+    if (project?.view) {
+      setZoom(project.view.spp);
+      els.scroller.scrollLeft = project.view.scroll;
+    }
     update();
+    // Opening a take changes nothing: only what's done from here on is saved.
+    savedText = projectText();
   }
+
+  // ---------- The project ----------
+  //
+  // Everything done to the take that isn't audio is kept in "<take>.srproj"
+  // next to it (project.js), saved a moment after each change and again on
+  // the way out, so the take opens as it was left.
+
+  let savedText = "";
+  let saveTimer = 0;
+
+  function projectText() {
+    return serializeProject({
+      rate: doc.rate,
+      frames: doc.lanes[0]?.data.length ?? 0,
+      labels: doc.lanes.map((l) => l.label),
+      fx: doc.fx,
+      master: doc.master,
+      clips,
+      undo: undoStack,
+      redo: redoStack,
+      playhead: Math.round(playhead),
+      selection,
+      spp,
+      scroll: els.scroller.scrollLeft,
+      exportAs: { name: els.name.value, separate: els.separate.checked, eachPart: els.eachPart.checked, bits: els.bits.value },
+    });
+  }
+
+  /** Something may have changed: save the project shortly, if it did. */
+  function saveSoon() {
+    if (!doc || saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = 0;
+      if (!doc) return;
+      // The playhead runs while playing; that's saved when it stops.
+      if (playing) return saveSoon();
+      const text = projectText();
+      if (text === savedText) return;
+      const { folder, base } = doc;
+      const was = savedText;
+      savedText = text;
+      api.writeProject(folder, base, text).catch((err) => {
+        if (savedText === text) savedText = was;
+        showError(`Couldn't save the project: ${err?.message ?? err}`);
+      });
+    }, 400);
+  }
+
+  /** Save now, without waiting: leaving the editor, or the app closing. */
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    if (!doc) return;
+    for (const [lane, timer] of saveTimers) {
+      // A track moved a moment ago is saved too.
+      clearTimeout(timer);
+      saveTimers.delete(lane);
+      if (lane.path && doc.lanes.includes(lane)) void api.overwriteTrack(lane.path, trackBytes(lane)).catch(() => {});
+    }
+    const text = projectText();
+    if (text === savedText) return;
+    try {
+      api.writeProjectSync(doc.folder, doc.base, text);
+      savedText = text;
+    } catch {
+      // Nothing more to be done on the way out.
+    }
+  }
+  window.addEventListener("beforeunload", saveNow);
 
   function close() {
     stop();
+    saveNow();
     if (ctx) void ctx.close();
     ctx = null;
     doc = null;
@@ -318,6 +419,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     saveTimers.set(
       lane,
       setTimeout(() => {
+        saveTimers.delete(lane);
         if (lane.path) void api.overwriteTrack(lane.path, trackBytes(lane)).catch((err) => showError(`Couldn't save ${lane.label}: ${err?.message ?? err}`));
       }, 400),
     );
@@ -811,6 +913,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     if (measuredFor !== clips) scheduleMeasure();
     showLoudness();
     draw();
+    saveSoon();
   }
 
   // ---------- Playback ----------
@@ -934,6 +1037,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   function fxChanged() {
     if (playing) playing.mix.set(doc.fx);
     scheduleMeasure();
+    saveSoon();
   }
 
   /**
@@ -945,6 +1049,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     stop();
     renderMixer();
     scheduleMeasure();
+    saveSoon();
     if (wasPlaying) restartSoon();
   }
 
@@ -1787,6 +1892,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     if (playing) playing.mix.setMaster(doc.master);
     showLoudness();
     scheduleMeasure();
+    saveSoon();
   }
 
   function renderMaster() {
@@ -2015,6 +2121,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   els.normalize.addEventListener("click", () => void normalize());
   // Parts only matter once there's a split.
   els.eachPart.addEventListener("change", update);
+  for (const el of [els.name, els.separate, els.bits]) el.addEventListener("change", saveSoon);
+  // Scrolling and zooming are remembered too.
+  els.scroller.addEventListener("scroll", saveSoon, { passive: true });
 
   return {
     open,

@@ -334,6 +334,42 @@ app.whenReady().then(() => {
     fs.writeFileSync(filePath, bytes);
   });
 
+  // A take's project: what the editor did to it, as "<take>.srproj" next to
+  // the take. Written to one side and moved into place, so a crash mid-save
+  // leaves the last good one.
+  const projectPath = (folder, base) => path.join(folder, `${path.basename(String(base))}.srproj`);
+  const writeProject = (folder, base, text) => {
+    const target = projectPath(folder, base);
+    const tmp = `${target}.tmp`;
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, target);
+  };
+  ipcMain.handle("project:read", (_e, folder, base) => {
+    try {
+      return fs.readFileSync(projectPath(folder, base), "utf8");
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle("project:write", (_e, folder, base, text) => writeProject(folder, base, text));
+  ipcMain.on("project:write-sync", (e, folder, base, text) => {
+    try {
+      writeProject(folder, base, text);
+      e.returnValue = "";
+    } catch (err) {
+      e.returnValue = String(err?.message ?? err);
+    }
+  });
+  ipcMain.handle("project:rename", (_e, folder, from, to) => {
+    const source = projectPath(folder, from);
+    if (fs.existsSync(source)) fs.renameSync(source, projectPath(folder, to));
+  });
+  ipcMain.handle("project:trash", async (_e, folder, base) => {
+    const file = projectPath(folder, base);
+    if (fs.existsSync(file)) await shell.trashItem(file);
+  });
+
   // MP3: a recorded take converted after it stops, or an export.
   ipcMain.handle("mp3:write", async (_e, { folder, base, channels, rate, kbps = 320 }) => {
     const bytes = await encodeMp3({ channels, rate, kbps });

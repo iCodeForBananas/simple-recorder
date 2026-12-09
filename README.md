@@ -29,6 +29,14 @@ audio interface) to WAV files, and does nothing else.
 Edit on a take opens its inputs as waveforms, one lane each, on one timeline
 (a take recorded as separate files opens as one, so both stay in sync).
 
+- An edit is a project that saves itself. Cuts and splits (with their undo
+  history), each track's volume, pan, mute, solo and effects, the master gain
+  and limiter, the export choices, and where the playhead, selection and zoom
+  were are kept in `<take>.srproj` next to the take (`renderer/project.js`),
+  written a moment after each change and again when you leave the editor or
+  close the app. Edit on the take opens it as you left it. Renaming or
+  deleting the take takes its project along. The recording itself is never
+  changed.
 - Click to place the playhead, drag to select, Shift+click to extend. Scroll to
   move along, Ctrl+scroll (or + and −) to zoom.
 - Space plays, or plays the selection. Loop (L, or the Loop button on any take)
