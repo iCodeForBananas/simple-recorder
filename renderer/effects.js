@@ -20,6 +20,8 @@ export const EFFECTS = {
   lowcut: { label: "Low cut", group: "EQ & tone", hint: "Removes rumble and boom below 20–200 Hz" },
   highcut: { label: "High cut", group: "EQ & tone", hint: "Rolls off the top end, from 20 kHz down to 2 kHz" },
   mud: { label: "Clean up mud", group: "EQ & tone", hint: "Cuts the boxy build-up around 300 Hz" },
+  body: { label: "Acoustic body", group: "EQ & tone", hint: "Fills out a thin acoustic or voice around 180 Hz" },
+  sparkle: { label: "String sparkle", group: "EQ & tone", hint: "Shimmer on strummed strings and breathy vocals, around 7 kHz" },
   warmth: { label: "Warmth", group: "EQ & tone", hint: "Adds body in the lows and softens the highs" },
   presence: { label: "Presence", group: "EQ & tone", hint: "Brings a voice or guitar forward, around 3 kHz" },
   brightness: { label: "Brightness", group: "EQ & tone", hint: "Adds top end above 6 kHz" },
@@ -37,6 +39,9 @@ export const EFFECTS = {
   distortion: { label: "Distortion", group: "Drive & color", hint: "Heavy, fuzzy clipping" },
   bitcrusher: { label: "Bitcrusher", group: "Drive & color", hint: "Lo-fi digital grit: fewer bits, lower sample rate" },
   telephone: { label: "Telephone", group: "Drive & color", hint: "Thin, band-limited, old-radio sound" },
+  // Pitch
+  octave: { label: "Octave down", group: "Pitch", hint: "Adds a copy an octave lower; at 100 only the low copy, so a guitar plays bass" },
+  pitch: { label: "Pitch shift", group: "Pitch", hint: "Moves the whole track up or down by any interval, up to two octaves", semitones: true },
   // Modulation
   chorus: { label: "Chorus", group: "Modulation", hint: "Shimmering, slightly detuned second copy" },
   flanger: { label: "Flanger", group: "Modulation", hint: "Sweeping jet-plane whoosh" },
@@ -48,10 +53,12 @@ export const EFFECTS = {
   doubler: { label: "Doubler", group: "Delay", hint: "Sounds like two takes, spread left and right" },
   slapback: { label: "Slapback delay", group: "Delay", hint: "One quick echo, rockabilly style", tail: 0.6 },
   echo: { label: "Echo", group: "Delay", hint: "Repeating echoes that fade out", tail: 3 },
+  dotted: { label: "Dotted echo", group: "Delay", hint: "Soft, dark repeats spread left and right; the loop-pedal pop sound", tail: 3 },
   pingpong: { label: "Ping-pong delay", group: "Delay", hint: "Echoes bouncing between left and right", tail: 3 },
   tapeecho: { label: "Tape echo", group: "Delay", hint: "Warm, darkening, slightly gritty repeats", tail: 3.5 },
   // Reverb
   room: { label: "Room reverb", group: "Reverb", hint: "A small room around the sound", tail: 1.2 },
+  chamber: { label: "Warm chamber", group: "Reverb", hint: "A soft, dark, close reverb that waits for the words to finish", tail: 2 },
   plate: { label: "Plate reverb", group: "Reverb", hint: "Bright, smooth studio reverb, classic on vocals", tail: 2.2 },
   hall: { label: "Hall reverb", group: "Reverb", hint: "A concert hall with a long tail", tail: 3.5 },
   spring: { label: "Spring reverb", group: "Reverb", hint: "The twangy reverb in guitar amps", tail: 2 },
@@ -64,8 +71,18 @@ export const PRESETS = [
   { key: "backing", label: "Backing vocals", effects: [["lowcut", 50], ["deesser", 40], ["compressor", 45], ["highcut", 20], ["doubler", 40], ["hall", 35]] },
   { key: "rap", label: "Rap vocal", effects: [["lowcut", 45], ["gate", 20], ["deesser", 35], ["compressor", 65], ["presence", 45], ["slapback", 15], ["room", 10]] },
   { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["compressor", 30], ["brightness", 30], ["room", 25]] },
+  // Singer-songwriter sounds: soft and close (Hayd), bright and wide (Ed Sheeran).
+  { key: "haydguitar", label: "Hayd-style intimate guitar", effects: [["lowcut", 25], ["mud", 35], ["body", 25], ["compressor", 30], ["warmth", 25], ["chamber", 30]] },
+  { key: "haydvocal", label: "Hayd-style breathy vocal", effects: [["lowcut", 45], ["mud", 30], ["deesser", 45], ["compressor", 55], ["air", 45], ["sparkle", 20], ["chamber", 35]] },
+  { key: "edstrum", label: "Ed Sheeran-style bright strum", effects: [["lowcut", 40], ["mud", 50], ["compressor", 55], ["presence", 35], ["sparkle", 40], ["chorus", 15], ["plate", 15]] },
+  { key: "edloop", label: "Ed Sheeran-style loop pedal guitar", effects: [["lowcut", 35], ["mud", 45], ["parallel", 40], ["presence", 30], ["sparkle", 30], ["doubler", 30], ["dotted", 20], ["hall", 20]] },
+  { key: "edvocal", label: "Ed Sheeran-style doubled vocal", effects: [["lowcut", 50], ["mud", 25], ["deesser", 40], ["compressor", 65], ["presence", 45], ["air", 30], ["doubler", 30], ["slapback", 15], ["plate", 20]] },
+  { key: "fingerstyle", label: "Warm fingerstyle", effects: [["lowcut", 20], ["body", 30], ["compressor", 25], ["warmth", 35], ["highcut", 10], ["room", 25]] },
+  { key: "ballad", label: "Big ballad vocal", effects: [["lowcut", 45], ["deesser", 40], ["compressor", 55], ["presence", 35], ["air", 35], ["dotted", 25], ["hall", 40]] },
   { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["overdrive", 35], ["presence", 30], ["slapback", 20], ["spring", 20]] },
   { key: "bass", label: "Bass", effects: [["highcut", 30], ["eq", { bass: 3, mid: -3, high: 2, treble: 0 }], ["compressor", 60], ["tape", 30]] },
+  // A guitar an octave down is a bass's range (low E 82 Hz becomes 41 Hz); the rest takes off the guitar's bite and adds a bass's weight.
+  { key: "guitarbass", label: "Guitar to bass", effects: [["octave", 100], ["highcut", 75], ["eq", { bass: 5, mid: -2, high: -4, treble: -6 }], ["compressor", 60], ["tape", 25]] },
   { key: "piano", label: "Piano / keys", effects: [["lowcut", 20], ["mud", 25], ["compressor", 25], ["brightness", 15], ["hall", 25]] },
   { key: "lofi", label: "Lo-fi", effects: [["highcut", 45], ["bitcrusher", 25], ["tape", 50], ["telephone", 30], ["room", 20]] },
   { key: "ambient", label: "Ambient wash", effects: [["chorus", 30], ["tapeecho", 30], ["cathedral", 45]] },
@@ -85,6 +102,21 @@ export const EQ = [
 ];
 export const EQ_RANGE = 12;
 
+/** Pitch shift's range, in semitones each way. */
+export const PITCH_RANGE = 24;
+const INTERVALS = ["unison", "minor 2nd", "major 2nd", "minor 3rd", "major 3rd", "4th", "tritone", "5th", "minor 6th", "major 6th", "minor 7th", "major 7th"];
+
+/** "0", "+7 · 5th", "−3 · minor 3rd", "+12 · octave", "−19 · octave + 5th", "+24 · 2 octaves" */
+export function intervalLabel(semitones) {
+  const n = Math.abs(semitones);
+  if (n === 0) return "0";
+  const octaves = Math.floor(n / 12);
+  const rest = n % 12;
+  const oct = octaves === 1 ? "octave" : `${octaves} octaves`;
+  const name = octaves === 0 ? INTERVALS[rest] : rest === 0 ? oct : `${oct} + ${INTERVALS[rest]}`;
+  return `${semitones > 0 ? "+" : "−"}${n} · ${name}`;
+}
+
 let nextEffectId = 1;
 const effect = (type, amount = 50) => {
   // The Equalizer has its band gains instead of one amount; `amount` is how much of them applies (100: all).
@@ -93,9 +125,12 @@ const effect = (type, amount = 50) => {
     if (amount && typeof amount === "object") for (const b of EQ) gains[b.key] = clampDb(amount[b.key] ?? 0);
     return { id: nextEffectId++, type, amount: 100, gains };
   }
+  // Pitch shift has its interval in semitones instead; it starts at 0, so it does nothing until moved.
+  if (type === "pitch") return { id: nextEffectId++, type, amount: 100, semitones: clampSemitones(amount && typeof amount === "object" ? amount.semitones : 0) };
   return { id: nextEffectId++, type, amount: Math.max(0, Math.min(100, amount)) };
 };
 const clampDb = (v) => Math.max(-EQ_RANGE, Math.min(EQ_RANGE, Number(v) || 0));
+const clampSemitones = (v) => Math.max(-PITCH_RANGE, Math.min(PITCH_RANGE, Math.round(Number(v) || 0)));
 
 /** A track's settings with nothing applied. `pan` is -1 (left) to 1 (right). */
 export function defaultFx(pan = 0) {
@@ -140,7 +175,9 @@ export const dbToGain = (db) => Math.pow(10, db / 20);
 
 /** The effects that do something (amount above 0): export leaves the rest out, so an untouched track is bit-exact. */
 export function activeEffects(fx) {
-  return fx.effects.filter((e) => e.amount > 0 && EFFECTS[e.type] && (e.type !== "eq" || EQ.some((b) => (e.gains?.[b.key] ?? 0) !== 0)));
+  return fx.effects.filter(
+    (e) => e.amount > 0 && EFFECTS[e.type] && (e.type !== "eq" || EQ.some((b) => (e.gains?.[b.key] ?? 0) !== 0)) && (e.type !== "pitch" || clampSemitones(e.semitones) !== 0),
+  );
 }
 
 /**
@@ -233,11 +270,101 @@ export function panLabel(pan) {
 // ---------- Graph ----------
 
 /**
- * Gate, de-esser and bitcrusher need sample-by-sample work Web Audio has no
- * node for, so they're AudioWorklet processors. Each has an `amount` (0..1);
- * at 0 the sound passes through untouched.
+ * A pitch shifter, one channel: returns `step(x, a, ratio)`, which takes a
+ * sample in and gives one out, `ratio` times the pitch (0.5 an octave down,
+ * 2 an octave up), with `a` (0..1) blending dry into shifted.
+ *
+ * A read head moves through a delay line at `ratio` speed, so it drifts
+ * behind (lower) or catches up (higher); before it drifts too far, a new
+ * head starts at the other end and the old one crossfades into it over
+ * 10 ms. Where the new head starts is chosen by matching the audio just
+ * before it to the audio just before the old one, so the two are in step
+ * through the fade and nothing cancels or warbles. It works on chords as well
+ * as single notes (best on single notes), and runs a few tens of ms behind.
+ *
+ * Self-contained, because it's put into the worklet as source; exported so
+ * effects.test.mjs can run it.
+ */
+export function pitchShifter(sampleRate) {
+  const ms = (t) => Math.round((t * sampleRate) / 1000);
+  const fade = ms(10); // output samples a crossfade lasts
+  const ctx = ms(5); // input samples compared when matching
+  const search = ms(15); // the longest period matched: below a guitar's low E
+  const span = ms(20); // how far, at least, a head drifts between handovers
+  const minD = 2;
+  const len = 1 << Math.ceil(Math.log2(ms(150)));
+  const mask = len - 1;
+  const buf = new Float32Array(len);
+  let w = 0;
+  let dA = minD + search;
+  let dB = 0;
+  let f = -1; // the crossfade's progress, −1 when there isn't one
+  const read = (delay) => {
+    const pos = w - delay;
+    const i = Math.floor(pos);
+    const t = pos - i;
+    return buf[i & mask] * (1 - t) + buf[(i + 1) & mask] * t;
+  };
+  // The delay, from `lo` to `lo + search`, whose last `ctx` samples look most like the old head's.
+  const match = (lo) => {
+    const posA = w - dA;
+    const iA = Math.floor(posA);
+    let best = lo;
+    let bestScore = -Infinity;
+    for (let d = lo; d < lo + search; d++) {
+      const iB = w - d;
+      let dot = 0;
+      let energy = 1e-9;
+      for (let k = 1; k <= ctx; k += 2) {
+        const b = buf[(iB - k) & mask];
+        dot += buf[(iA - k) & mask] * b;
+        energy += b * b;
+      }
+      const score = dot / Math.sqrt(energy);
+      if (score > bestScore) {
+        bestScore = score;
+        best = d;
+      }
+    }
+    return best - (posA - iA);
+  };
+  return (x, a, ratio) => {
+    buf[w & mask] = x;
+    const drift = 1 - ratio; // how much further behind each head gets per sample
+    const travel = fade * Math.abs(drift); // how far a head drifts during a crossfade
+    const top = minD + search + span + travel;
+    if (f < 0) {
+      // Lower: the head has fallen far behind, start one near the present. Higher: it has caught up, start one far back.
+      if (drift > 0 && dA >= top) dB = match(minD);
+      else if (drift < 0 && dA <= minD + travel) dB = match(top);
+      if (dB) f = 0;
+    }
+    let out;
+    if (f >= 0) {
+      const g = 0.5 - 0.5 * Math.cos((Math.PI * f) / fade);
+      out = read(dA) * (1 - g) + read(dB) * g;
+      dB += drift;
+      if (++f >= fade) {
+        dA = dB - drift;
+        dB = 0;
+        f = -1;
+      }
+    } else out = read(dA);
+    dA += drift;
+    w++;
+    if (a === 0 || ratio === 1) return x;
+    // Equal power: half way is both at about −3 dB, full is the shifted copy alone.
+    return x * Math.cos((a * Math.PI) / 2) + out * Math.sin((a * Math.PI) / 2);
+  };
+}
+
+/**
+ * Gate, de-esser, bitcrusher and octave need sample-by-sample work Web Audio
+ * has no node for, so they're AudioWorklet processors. Each has an `amount`
+ * (0..1); at 0 the sound passes through untouched.
  */
 const WORKLET = `
+const pitchShifter = ${pitchShifter.toString()};
 const db = (v) => Math.pow(10, v / 20);
 class Gate extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 }]; }
@@ -296,7 +423,28 @@ class Bitcrusher extends AudioWorkletProcessor {
     return true;
   }
 }
+class Pitch extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: "amount", defaultValue: 0, minValue: 0, maxValue: 1 },
+      { name: "ratio", defaultValue: 1, minValue: 0.25, maxValue: 4 },
+    ];
+  }
+  constructor() { super(); this.ch = []; }
+  process([input], [output], { amount, ratio }) {
+    const a = amount[0];
+    const r = ratio[0];
+    for (let c = 0; c < output.length; c++) {
+      const src = input[c] || input[0];
+      if (!src) { output[c].fill(0); continue; }
+      const step = (this.ch[c] ||= pitchShifter(sampleRate));
+      for (let i = 0; i < src.length; i++) output[c][i] = step(src[i], a, r);
+    }
+    return true;
+  }
+}
 registerProcessor("fx-gate", Gate);
+registerProcessor("fx-pitch", Pitch);
 registerProcessor("fx-deesser", DeEsser);
 registerProcessor("fx-bitcrusher", Bitcrusher);
 `;
@@ -498,6 +646,14 @@ function buildEffect(ctx, type) {
         },
       };
     }
+    case "body": {
+      const f = filter(ctx, "peaking", 180, 1.1);
+      return { input: f, output: f, set: (a, to) => to(f.gain, 6 * a) };
+    }
+    case "sparkle": {
+      const f = filter(ctx, "peaking", 7000, 0.7);
+      return { input: f, output: f, set: (a, to) => to(f.gain, 7 * a) };
+    }
     case "presence": {
       const f = filter(ctx, "peaking", 3200, 0.9);
       return { input: f, output: f, set: (a, to) => to(f.gain, 7 * a) };
@@ -643,10 +799,35 @@ function buildEffect(ctx, type) {
         (a) => (slap ? 0.7 : 0.55) * a,
       );
     }
+    case "dotted":
+      return parallel(
+        ctx,
+        (inp) => {
+          // 375 ms (a dotted eighth at 120 BPM), the repeats alternating sides and getting darker.
+          const out = ctx.createGain();
+          const left = ctx.createDelay(1);
+          const right = ctx.createDelay(1);
+          left.delayTime.value = right.delayTime.value = 0.375;
+          const tone = filter(ctx, "lowpass", 3200, 0.7);
+          const fb = ctx.createGain();
+          fb.gain.value = 0.35;
+          const pl = ctx.createStereoPanner();
+          const pr = ctx.createStereoPanner();
+          pl.pan.value = -0.6;
+          pr.pan.value = 0.6;
+          inp.connect(left).connect(tone);
+          tone.connect(pl).connect(out);
+          tone.connect(right).connect(pr).connect(out);
+          right.connect(fb).connect(left);
+          return out;
+        },
+        (a) => 0.6 * a,
+      );
     case "room":
+    case "chamber":
     case "plate":
     case "hall": {
-      const spec = { room: [1.2, 4, 0.005, false], plate: [2.2, 3, 0.01, true], hall: [3.5, 2.5, 0.03, false] }[type];
+      const spec = { room: [1.2, 4, 0.005, false], chamber: [2, 3.5, 0.03, false], plate: [2.2, 3, 0.01, true], hall: [3.5, 2.5, 0.03, false] }[type];
       return parallel(
         ctx,
         (inp) => {
@@ -706,6 +887,26 @@ function buildEffect(ctx, type) {
       return workletEffect(ctx, "fx-deesser");
     case "bitcrusher":
       return workletEffect(ctx, "fx-bitcrusher");
+    case "octave":
+    case "pitch": {
+      const node = new AudioWorkletNode(ctx, "fx-pitch", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
+      const amount = node.parameters.get("amount");
+      const ratio = node.parameters.get("ratio");
+      return {
+        input: node,
+        output: node,
+        set: (a, to, e) => {
+          if (type === "octave") {
+            to(amount, a);
+            to(ratio, 0.5);
+          } else {
+            // Set outright, not glided: a gliding ratio would sweep the pitch.
+            amount.value = a;
+            ratio.value = Math.pow(2, clampSemitones(e?.semitones) / 12);
+          }
+        },
+      };
+    }
     case "tape": {
       const d = driveEffect(ctx, 1.5, { drive: (a) => 0.6 + 1.4 * a, wet: (a) => a, toneHz: 11000 });
       const lo = filter(ctx, "lowshelf", 120);

@@ -308,3 +308,72 @@ export function trimSilence(data, floor = 1e-6) {
   while (b > a && Math.abs(data[b - 1]) <= floor) b--;
   return { audio: data.subarray(a, b), offset: a };
 }
+
+// ---------- Segments: a track's clips ----------
+//
+// A track is a list of segments. Each plays a range of its source audio
+// (`s0`..`s1`) from `at` on the take, `repeats` times back to back. A
+// recording starts as one segment covering all of it; splitting makes two
+// that play exactly what one did; deleting one leaves silence where it was.
+
+/** How long one pass of a segment is, and where its last pass ends. */
+export const segmentLength = (seg) => seg.s1 - seg.s0;
+export const segmentEnd = (seg) => seg.at + segmentLength(seg) * seg.repeats;
+
+/**
+ * Split a segment at take frame `p`, into segments that together play the
+ * same sound. In the middle of a looped segment that's up to four: the
+ * whole loops before, the rest of the cut loop either side, the whole loops
+ * after. `makeId` gives each new piece an id. Outside the segment, or at
+ * its very edges, the segment comes back as it was.
+ */
+export function splitSegment(seg, p, makeId) {
+  const len = segmentLength(seg);
+  if (len <= 0 || p <= seg.at || p >= segmentEnd(seg)) return [seg];
+  const k = Math.floor((p - seg.at) / len); // which pass the split falls in
+  const off = p - (seg.at + k * len); // how far into that pass
+  const piece = (s0, s1, at, repeats = 1) => ({ ...seg, id: makeId(), s0, s1, at, repeats });
+  const out = [];
+  if (k > 0) out.push(piece(seg.s0, seg.s1, seg.at, k));
+  if (off > 0) {
+    out.push(piece(seg.s0, seg.s0 + off, seg.at + k * len));
+    out.push(piece(seg.s0 + off, seg.s1, p));
+  } else {
+    // On a loop's seam: the passes before and the passes from here.
+    out.push(piece(seg.s0, seg.s1, p, seg.repeats - k));
+    return out;
+  }
+  if (seg.repeats - k - 1 > 0) out.push(piece(seg.s0, seg.s1, seg.at + (k + 1) * len, seg.repeats - k - 1));
+  return out;
+}
+
+/** The segment playing at take frame `p` (the last one, where they overlap), or null. */
+export function segmentAt(segments, p) {
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const s = segments[i];
+    if (p >= s.at && p < segmentEnd(s)) return s;
+  }
+  return null;
+}
+
+/**
+ * A track as heard: each segment's audio laid at its place, later segments
+ * over earlier ones where they overlap. `channel` picks `src.l` or `src.r`
+ * (a mono segment plays its left in both).
+ */
+export function bakeSegments(segments, frames, channel = "l") {
+  const out = new Float32Array(frames);
+  for (const seg of segments) {
+    const src = (channel === "r" ? seg.src.r : null) ?? seg.src.l;
+    const piece = src.subarray(seg.s0, seg.s1);
+    const len = piece.length;
+    if (!len) continue;
+    for (let r = 0; r < seg.repeats; r++) {
+      const at = seg.at + r * len;
+      if (at >= frames) break;
+      if (at + len <= 0) continue;
+      out.set(piece.subarray(Math.max(0, -at), Math.min(len, frames - at)), Math.max(0, at));
+    }
+  }
+  return out;
+}

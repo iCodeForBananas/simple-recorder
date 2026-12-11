@@ -6,28 +6,28 @@
 // opens as one: both lanes, edited together, so they stay in sync.
 
 import {
-  bakeTrack,
+  bakeSegments,
   buildPeaks,
-  breakPositions,
-  clipEnd,
   crop,
   cut,
   joinPositions,
   loopPosition,
-  parts,
   rangeMinMax,
   render,
   repeatsToFill,
   snap,
+  segmentAt,
+  segmentEnd,
+  segmentLength,
   sourceFrame,
-  splitAt,
+  splitSegment,
   timelineLength,
   timelinePosition,
   trimSilence,
   wholeClip,
 } from "./edit.js";
 import { BIT_DEPTHS, addChunks, decodeWav, encodeFrames, readChunks, safeFileName, wavHeader } from "./wav.js";
-import { EFFECTS, EQ, EQ_RANGE, PRESETS, activeEffects, buildMix, eqCurve, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
+import { EFFECTS, EQ, EQ_RANGE, PITCH_RANGE, PRESETS, activeEffects, intervalLabel, buildMix, eqCurve, prepareEffects, defaultFx, defaultFxFor, defaultMaster, panLabel, tailSeconds, withEffect, withPreset, withoutEffect } from "./effects.js";
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 import { refreshTip } from "./tips.js";
@@ -74,6 +74,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     cut: $("#ed-cut"),
     crop: $("#ed-crop"),
     split: $("#ed-split"),
+    delSeg: $("#ed-del-seg"),
     undo: $("#ed-undo"),
     redo: $("#ed-redo"),
     zoomIn: $("#ed-zoom-in"),
@@ -85,12 +86,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     pos: $("#ed-pos"),
     sel: $("#ed-sel"),
     len: $("#ed-len"),
-    parts: $("#ed-parts"),
     name: $("#ed-name"),
     separate: $("#ed-separate"),
     separateWrap: $("#ed-sep-wrap"),
-    eachPart: $("#ed-each-part"),
-    partsWrap: $("#ed-parts-wrap"),
     bits: $("#ed-bits"),
     exportBtn: $("#ed-export"),
     target: $("#ld-target"),
@@ -129,6 +127,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   let spp = 1000; // samples per CSS pixel
   let playhead = 0;
   let selection = null; // [a, b] timeline frames, a < b
+  let picked = null; // the selected segment: { lane, id }
+  let segIds = 1;
+  const newSegId = () => segIds++;
   let rendered = null; // { clips, buffers }: one mono AudioBuffer per track
 
   // Loudness of the stereo mix (effects and master included), measured after each change.
@@ -172,9 +173,29 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       d.audio.channels.forEach((data, c) => {
         const label =
           role.kind === "track" ? `Track ${role.n}` : role.kind === "input" ? `Input ${role.n}` : d.audio.channels.length === 2 ? `Input ${c + 1}` : "Mono";
-        lanes.push(makeLane(label, padTo(data, frames)));
+        lanes.push(makeLane(label, data, frames));
       });
     }
+    // The take's project, if it was edited before: pick up where that left off.
+    // Recorded inputs get their segments back first; added tracks keep theirs in their own WAV.
+    let projectText_ = null;
+    try {
+      projectText_ = await api.readProject(folder, base);
+    } catch {
+      // No project that can be read: the take opens untouched.
+    }
+    const trackInfo = lanes.map((l) => ({ label: l.label, length: l.src.l.length }));
+    let project = projectText_ ? restoreProject(projectText_, { tracks: trackInfo, frames, rate }) : null;
+    const withIds = (segs) => segs.map((g) => ({ ...g, id: newSegId() }));
+    const restoredSegs = new Set();
+    if (project) {
+      lanes.forEach((lane, i) => {
+        if (lane.path || !project.segs[i]) return;
+        lane.segs = withIds(project.segs[i]);
+        restoredSegs.add(lane);
+      });
+    }
+
     const roles = files.map((f) => f.role ?? { kind: "main", n: 0 });
     doc = {
       folder,
@@ -195,28 +216,30 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     redoStack = [];
     playhead = 0;
     selection = null;
+    picked = null;
     rendered = null;
 
-    // The take's project, if it was edited before: pick up where that left off.
-    let project = null;
-    try {
-      const text = await api.readProject(folder, base);
-      if (text) project = restoreProject(text, { labels: lanes.map((l) => l.label), frames, rate });
-    } catch {
-      // No project that can be read: the take opens untouched.
-    }
     if (project) {
+      // A segment moved past the end made the take longer: lay those out, then read the cuts for that length.
+      for (const lane of restoredSegs) rebake(lane);
+      const now = doc.lanes[0].data.length;
+      if (now !== frames) project = restoreProject(projectText_, { tracks: trackInfo, frames: now, rate }) ?? project;
       doc.fx = project.fx.map((fx) => fx ?? defaultFx());
       doc.master = project.master;
       if (project.clips) {
+        const byLabel = new Map(doc.lanes.map((l) => [l.label, l]));
+        const step = (st) => ({
+          clips: st.clips,
+          segs: new Map(Object.entries(st.segs).filter(([k]) => byLabel.has(k)).map(([k, g]) => [byLabel.get(k), withIds(g)])),
+        });
         clips = project.clips;
-        undoStack = project.undo;
-        redoStack = project.redo;
+        undoStack = project.undo.map(step);
+        redoStack = project.redo.map(step);
         playhead = project.playhead;
         selection = project.selection;
       }
     }
-    effectsOpen.clear();
+    effectsClosed.clear();
 
     // Export at the highest quality there is: 32-bit float keeps every bit the
     // interface captured, and nothing the edit does can clip it.
@@ -227,7 +250,6 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     showInfo();
     els.name.value = exportAs.name || `${base} edit`;
     els.separate.checked = exportAs.separate ?? doc.fromSeparateFiles;
-    els.eachPart.checked = Boolean(exportAs.eachPart);
     els.separateWrap.hidden = lanes.length < 2;
 
     els.view.hidden = false;
@@ -254,20 +276,23 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   let saveTimer = 0;
 
   function projectText() {
+    // Undo steps hold lanes; the file names them.
+    const step = (st) => ({ clips: st.clips, segs: Object.fromEntries([...st.segs].filter(([l]) => doc.lanes.includes(l)).map(([l, g]) => [l.label, g])) });
     return serializeProject({
       rate: doc.rate,
       frames: doc.lanes[0]?.data.length ?? 0,
       labels: doc.lanes.map((l) => l.label),
+      segs: doc.lanes.map((l) => l.segs),
       fx: doc.fx,
       master: doc.master,
       clips,
-      undo: undoStack,
-      redo: redoStack,
+      undo: undoStack.map(step),
+      redo: redoStack.map(step),
       playhead: Math.round(playhead),
       selection,
       spp,
       scroll: els.scroller.scrollLeft,
-      exportAs: { name: els.name.value, separate: els.separate.checked, eachPart: els.eachPart.checked, bits: els.bits.value },
+      exportAs: { name: els.name.value, separate: els.separate.checked, bits: els.bits.value },
     });
   }
 
@@ -326,9 +351,18 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   const isOpen = () => Boolean(doc);
 
-  /** A lane: what's drawn and played. Recorded inputs are mono; an added track can be stereo (`dataR`). */
-  function makeLane(label, data) {
-    return { label, data, dataR: null, peaks: buildPeaks(data, PEAK_BUCKET), path: null, loop: null, loopR: null };
+  /**
+   * A lane: a list of segments (`segs`) on its own audio (`src`, with `r` for
+   * a stereo track), baked into `data`/`dataR` for drawing and playing. Each
+   * segment plays `src` from `s0` to `s1` at take frame `at`, `repeats` times.
+   * A recording starts as one segment covering it all; added tracks keep
+   * theirs in their file. Segments are never changed in place, only
+   * replaced, so undo can keep the old lists.
+   */
+  function makeLane(label, data, frames) {
+    const lane = { label, path: null, src: { l: data, r: null }, segs: [{ id: newSegId(), s0: 0, s1: data.length, at: 0, repeats: 1 }], sourceName: "" };
+    bakeLane(lane, frames);
+    return lane;
   }
 
   /** The lane's channels: [left] or [left, right]. */
@@ -346,17 +380,18 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     return p;
   }
 
-  /**
-   * A track added in the editor: a clip with its own audio (`loop`), where it
-   * starts on the take (`start`, take frames) and how many times it plays
-   * (`repeats`), baked into `data`. It lives in its own WAV, with the clip
-   * stored in extra chunks so it can be moved and looped again later.
-   */
-  function makeTrackLane({ label, path = null, loop, loopR = null, start, repeats = 1, sourceName = "" }, frames) {
-    const lane = { label, path, loop, loopR, start: Math.max(0, Math.round(start)), repeats: Math.max(1, Math.round(repeats)), sourceName, data: null, dataR: null, peaks: null };
-    lane.data = bakeTrack(lane.loop, lane.start, lane.repeats, frames);
-    lane.dataR = loopR ? bakeTrack(loopR, lane.start, lane.repeats, frames) : null;
+  /** Lay a lane's segments out as the sound heard, `frames` long. */
+  function bakeLane(lane, frames) {
+    const withSrc = lane.segs.map((g) => ({ ...g, src: lane.src }));
+    lane.data = bakeSegments(withSrc, frames, "l");
+    lane.dataR = lane.src.r ? bakeSegments(withSrc, frames, "r") : null;
     lane.peaks = lanePeaks(lane);
+  }
+
+  /** A track added in the editor: its own audio, and where its segments sit. It lives in its own WAV, segments in extra chunks. */
+  function makeTrackLane({ label, path = null, loop, loopR = null, segs, sourceName = "" }, frames) {
+    const lane = { label, path, src: { l: loop, r: loopR }, segs: segs.map((g) => ({ id: newSegId(), s0: g.s0 ?? 0, s1: g.s1 ?? loop.length, at: Math.max(0, Math.round(g.at)), repeats: Math.max(1, Math.round(g.repeats ?? 1)) })), sourceName };
+    bakeLane(lane, frames);
     return lane;
   }
 
@@ -369,22 +404,27 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         const loop = new Float32Array(chunks.srSR.slice().buffer);
         // A stereo clip keeps its right channel in a chunk of its own.
         const loopR = chunks.srS2 ? new Float32Array(chunks.srS2.slice().buffer) : null;
-        return makeTrackLane({ label, path, loop, loopR, start: meta.start, repeats: meta.repeats, sourceName: meta.sourceName ?? "" }, frames);
+        // Version 1 kept one clip (start, repeats); version 2 a list of segments.
+        const segs = Array.isArray(meta.segs) ? meta.segs : [{ at: meta.start, repeats: meta.repeats }];
+        return makeTrackLane({ label, path, loop, loopR, segs, sourceName: meta.sourceName ?? "" }, frames);
       } catch {
         // Unreadable clip data: fall back to the sound itself.
       }
     }
     const { audio, offset } = trimSilence(data);
     const right = dataR ? dataR.slice(offset, offset + audio.length) : null;
-    return makeTrackLane({ label, path, loop: audio.slice(), loopR: right, start: offset, repeats: 1 }, frames);
+    return makeTrackLane({ label, path, loop: audio.slice(), loopR: right, segs: [{ at: offset }] }, frames);
   }
 
   /** The bytes of a track's file: what's heard, plus the clip, so other programs still play it. */
   function trackBytes(lane) {
-    const meta = new TextEncoder().encode(JSON.stringify({ v: 1, start: lane.start, repeats: lane.repeats, sourceName: lane.sourceName }));
+    const segs = lane.segs.map(({ s0, s1, at, repeats }) => ({ s0, s1, at, repeats }));
+    const first = segs[0] ?? { at: 0, repeats: 1 };
+    // start/repeats too, so a version-1 reader still finds the first segment.
+    const meta = new TextEncoder().encode(JSON.stringify({ v: 2, segs, start: first.at, repeats: first.repeats, sourceName: lane.sourceName }));
     const bytes = (f) => new Uint8Array(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength));
-    const chunks = { srMT: meta, srSR: bytes(lane.loop) };
-    if (lane.loopR) chunks.srS2 = bytes(lane.loopR);
+    const chunks = { srMT: meta, srSR: bytes(lane.src.l) };
+    if (lane.src.r) chunks.srS2 = bytes(lane.src.r);
     return addChunks(wavBytes(laneChannels(lane)), chunks);
   }
 
@@ -402,13 +442,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     else clips = [...clips, { start: have, end: frames, breakBefore: false }];
   }
 
-  /** Lay a track's clip out again after it moved or its repeats changed. */
+  /** Lay a lane's segments out again after they changed; a segment past the end makes the take longer. */
   function rebake(lane) {
-    extendTake(clipEnd(lane.start, lane.loop.length, lane.repeats));
-    const frames = doc.lanes[0].data.length;
-    lane.data = bakeTrack(lane.loop, lane.start, lane.repeats, frames);
-    lane.dataR = lane.loopR ? bakeTrack(lane.loopR, lane.start, lane.repeats, frames) : null;
-    lane.peaks = lanePeaks(lane);
+    extendTake(Math.max(0, ...lane.segs.map(segmentEnd)));
+    bakeLane(lane, doc.lanes[0].data.length);
     rendered = null;
   }
 
@@ -425,7 +462,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     );
   }
 
-  /** A track's clip changed: hear, measure, show and save it. */
+  /** A lane's segments changed: hear, measure, show and save it. */
   function clipChanged(i, { live = false } = {}) {
     const lane = doc.lanes[i];
     rebake(lane);
@@ -451,21 +488,34 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     return f < 0 ? doc.lanes[0].data.length : f;
   }
 
-  function setStart(i, frame) {
-    doc.lanes[i].start = Math.max(0, Math.round(frame));
+  /** The segment a track's placement controls act on: the selected one if it's on this track, else its first. */
+  function placedSeg(i) {
+    const lane = doc.lanes[i];
+    return (picked?.lane === lane && lane.segs.find((g) => g.id === picked.id)) || lane.segs[0] || null;
+  }
+
+  /** Replace one segment of lane `i` with `next` (undoable). */
+  function changeSeg(i, seg, next) {
+    const lane = doc.lanes[i];
+    if (!seg) return;
+    pushUndo();
+    lane.segs = lane.segs.map((g) => (g.id === seg.id ? { ...g, ...next } : g));
     clipChanged(i);
+  }
+
+  function setStart(i, frame) {
+    changeSeg(i, placedSeg(i), { at: Math.max(0, Math.round(frame)) });
   }
 
   function setRepeats(i, n) {
-    doc.lanes[i].repeats = Math.max(1, Math.min(9999, Math.round(n) || 1));
-    clipChanged(i);
+    changeSeg(i, placedSeg(i), { repeats: Math.max(1, Math.min(9999, Math.round(n) || 1)) });
   }
 
-  /** Where "Fill to end" fills to: the end of the recording or of the furthest other track. */
+  /** Where "Fill to end" fills to: the end of the recording or of the furthest other added track. */
   function fillEnd(i) {
     let end = doc.takeFrames;
     doc.lanes.forEach((l, k) => {
-      if (k !== i && l.loop) end = Math.max(end, clipEnd(l.start, l.loop.length, l.repeats));
+      if (k !== i && l.path) for (const g of l.segs) end = Math.max(end, segmentEnd(g));
     });
     return end;
   }
@@ -531,11 +581,35 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   // ---------- Edits ----------
 
+  /** Everything undo puts back: the take's edits and every lane's segments. */
+  function snapshot() {
+    return { clips, segs: new Map(doc.lanes.map((l) => [l, l.segs])) };
+  }
+
+  function pushUndo() {
+    undoStack.push(snapshot());
+    redoStack = [];
+  }
+
+  function restore(s) {
+    for (const [lane, segs] of s.segs) {
+      const i = doc.lanes.indexOf(lane);
+      if (i < 0 || lane.segs === segs) continue;
+      lane.segs = segs;
+      rebake(lane);
+      saveTrack(lane);
+      showPlacement(i);
+    }
+    clips = s.clips;
+    if (picked && !picked.lane.segs.some((g) => g.id === picked.id)) picked = null;
+    rendered = null;
+    scheduleMeasure();
+  }
+
   function apply(next) {
     if (next === clips) return;
     stop();
-    undoStack.push(clips);
-    redoStack = [];
+    pushUndo();
     clips = next;
     const total = timelineLength(clips);
     playhead = Math.min(playhead, total);
@@ -559,15 +633,65 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     update();
   }
 
-  function splitHere() {
-    apply(splitAt(clips, playhead));
+  /** The lanes Split acts on: the selected segment's track, or every track. */
+  const splitLanes = () => (picked ? [picked.lane] : doc.lanes);
+
+  function canSplit() {
+    const p = takeFrameAt(playhead);
+    return splitLanes().some((l) => {
+      const g = segmentAt(l.segs, p);
+      return g && p > g.at && p < segmentEnd(g);
+    });
   }
+
+  /** Split the selected track (or every track) at the playhead, so each piece can be moved or deleted on its own. */
+  function splitHere() {
+    if (!canSplit()) return;
+    const p = takeFrameAt(playhead);
+    const wasPlaying = Boolean(playing);
+    stop();
+    pushUndo();
+    for (const lane of splitLanes()) {
+      const g = segmentAt(lane.segs, p);
+      if (!g) continue;
+      const pieces = splitSegment(g, p, newSegId);
+      if (pieces.length < 2) continue;
+      lane.segs = lane.segs.flatMap((x) => (x === g ? pieces : [x]));
+      rebake(lane);
+      saveTrack(lane);
+      if (picked?.lane === lane) picked = { lane, id: (pieces.find((x) => x.at === p) ?? pieces[pieces.length - 1]).id };
+    }
+    afterSegEdit(wasPlaying);
+  }
+
+  /** Delete the selected segment: silence where it was, the rest stays put. */
+  function deleteSegment() {
+    if (!picked) return;
+    const { lane, id } = picked;
+    const wasPlaying = Boolean(playing);
+    stop();
+    pushUndo();
+    lane.segs = lane.segs.filter((g) => g.id !== id);
+    picked = null;
+    rebake(lane);
+    saveTrack(lane);
+    afterSegEdit(wasPlaying);
+  }
+
+  function afterSegEdit(wasPlaying) {
+    rendered = null;
+    doc.lanes.forEach((_, i) => showPlacement(i));
+    scheduleMeasure();
+    update();
+    if (wasPlaying) void play();
+  }
+
 
   function undo() {
     if (!undoStack.length) return;
     stop();
-    redoStack.push(clips);
-    clips = undoStack.pop();
+    redoStack.push(snapshot());
+    restore(undoStack.pop());
     selection = null;
     playhead = Math.min(playhead, timelineLength(clips));
     update();
@@ -576,8 +700,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   function redo() {
     if (!redoStack.length) return;
     stop();
-    undoStack.push(clips);
-    clips = redoStack.pop();
+    undoStack.push(snapshot());
+    restore(redoStack.pop());
     selection = null;
     playhead = Math.min(playhead, timelineLength(clips));
     update();
@@ -696,33 +820,17 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
       }
 
-      if (lane.loop) drawClip(g, lane, top, laneH, w, xOf);
-      else {
-        g.fillStyle = COLORS.text;
-        g.font = "12px 'Segoe UI', sans-serif";
-        g.fillText(lane.label, 8, top + 16);
-      }
+      drawSegments(g, lane, top, laneH, w, xOf);
     });
 
     drawLoudness(g, w, h, xOf, total);
 
-    // Cut points (thin) and part breaks (bold, labelled).
+    // Cut points: a thin line where a cut joined two places.
     g.fillStyle = COLORS.cutMark;
     for (const j of joinPositions(clips)) {
       const x = xOf(j);
       if (x >= 0 && x <= w) g.fillRect(Math.round(x), RULER, 1, h - RULER);
     }
-    const breaks = breakPositions(clips);
-    g.font = "600 11px 'Segoe UI', sans-serif";
-    [0, ...breaks].forEach((p, i) => {
-      const x = xOf(p);
-      if (breaks.length && x >= -200 && x <= w) {
-        g.fillStyle = COLORS.part;
-        if (i > 0) g.fillRect(Math.round(x) - 1, RULER, 2, h - RULER);
-        // Along the bottom of the waveforms, clear of the ruler and the lane names.
-        g.fillText(`Part ${i + 1}`, Math.max(4, x + 6), h - LOUD_H - 8);
-      }
-    });
 
     // Ruler.
     g.fillStyle = COLORS.line;
@@ -764,57 +872,69 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   const CLIP_HEADER = 18;
   const EDGE = 7;
 
-  /** An added track's clip: a box with a title bar to drag it by, a seam at each repeat, and a right edge to drag for more. */
-  function clipBox(lane, xOf) {
-    const len = lane.loop.length;
-    const x0 = xOf(timelinePosition(clips, lane.start));
-    const x1 = xOf(timelinePosition(clips, clipEnd(lane.start, len, lane.repeats)));
-    return { x0, x1 };
+  /** Where a segment sits on screen. */
+  function segBox(seg, xOf) {
+    return { x0: xOf(timelinePosition(clips, seg.at)), x1: xOf(timelinePosition(clips, segmentEnd(seg))) };
   }
 
-  function drawClip(g, lane, top, laneH, w, xOf) {
-    const { x0, x1 } = clipBox(lane, xOf);
-    if (x1 < 0 || x0 > w) {
+  /**
+   * A lane's segments: a box each, with a title bar to drag it by, a seam at
+   * each repeat, and on an added track a right edge to drag for more. The
+   * selected one is lit up.
+   */
+  function drawSegments(g, lane, top, laneH, w, xOf) {
+    let labelled = false;
+    for (const seg of lane.segs) {
+      const { x0, x1 } = segBox(seg, xOf);
+      if (x1 < 0 || x0 > w) continue;
+      const on = picked?.lane === lane && picked.id === seg.id;
+      const width = Math.max(2, x1 - x0);
+      g.fillStyle = on ? "rgba(124, 196, 255, 0.16)" : "rgba(124, 196, 255, 0.05)";
+      g.fillRect(x0, top + 1, width, laneH - 2);
+      g.fillStyle = on ? "rgba(124, 196, 255, 0.55)" : "rgba(124, 196, 255, 0.2)";
+      g.fillRect(x0, top + 1, width, CLIP_HEADER);
+      g.strokeStyle = on ? "#7cc4ff" : "rgba(124, 196, 255, 0.45)";
+      g.lineWidth = on ? 2 : 1;
+      g.strokeRect(Math.round(x0) + (on ? 1 : 0.5), top + (on ? 2 : 1.5), width - (on ? 2 : 1), laneH - (on ? 4 : 3));
+      g.lineWidth = 1;
+      const len = segmentLength(seg);
+      g.strokeStyle = "rgba(124, 196, 255, 0.45)";
+      g.setLineDash([3, 3]);
+      for (let r = 1; r < seg.repeats; r++) {
+        const x = Math.round(xOf(timelinePosition(clips, seg.at + r * len))) + 0.5;
+        if (x < 0 || x > w) continue;
+        g.beginPath();
+        g.moveTo(x, top + CLIP_HEADER + 1);
+        g.lineTo(x, top + laneH - 2);
+        g.stroke();
+      }
+      g.setLineDash([]);
+      if (lane.path) {
+        g.fillStyle = "rgba(124, 196, 255, 0.85)";
+        g.fillRect(x1 - 3, top + 1, 3, laneH - 2);
+      }
+      g.fillStyle = "#dceeff";
+      g.font = "600 11px 'Segoe UI', sans-serif";
+      const label = seg.repeats > 1 ? `${lane.label}  ·  loop ×${seg.repeats}` : lane.label;
+      g.save();
+      g.beginPath();
+      g.rect(x0, top, width - 6, CLIP_HEADER + 2);
+      g.clip();
+      g.fillText(label, Math.max(x0, 0) + 6, top + 14);
+      g.restore();
+      labelled = true;
+    }
+    if (!labelled) {
       g.fillStyle = COLORS.text;
       g.font = "12px 'Segoe UI', sans-serif";
       g.fillText(lane.label, 8, top + 16);
-      return;
     }
-    const width = Math.max(2, x1 - x0);
-    g.fillStyle = "rgba(124, 196, 255, 0.07)";
-    g.fillRect(x0, top + 1, width, laneH - 2);
-    g.fillStyle = "rgba(124, 196, 255, 0.24)";
-    g.fillRect(x0, top + 1, width, CLIP_HEADER);
-    g.strokeStyle = "rgba(124, 196, 255, 0.6)";
-    g.lineWidth = 1;
-    g.strokeRect(Math.round(x0) + 0.5, top + 1.5, width - 1, laneH - 3);
-    // A seam where each repeat starts.
-    g.strokeStyle = "rgba(124, 196, 255, 0.45)";
-    g.setLineDash([3, 3]);
-    for (let r = 1; r < lane.repeats; r++) {
-      const x = Math.round(xOf(timelinePosition(clips, lane.start + r * lane.loop.length))) + 0.5;
-      if (x < 0 || x > w) continue;
-      g.beginPath();
-      g.moveTo(x, top + CLIP_HEADER + 1);
-      g.lineTo(x, top + laneH - 2);
-      g.stroke();
-    }
-    g.setLineDash([]);
-    // The right edge: drag it for more or fewer repeats.
-    g.fillStyle = "rgba(124, 196, 255, 0.85)";
-    g.fillRect(x1 - 3, top + 1, 3, laneH - 2);
-    g.fillStyle = "#dceeff";
-    g.font = "600 11px 'Segoe UI', sans-serif";
-    const label = lane.repeats > 1 ? `${lane.label}  ·  loop ×${lane.repeats}` : lane.label;
-    g.save();
-    g.beginPath();
-    g.rect(x0, top, width - 6, CLIP_HEADER + 2);
-    g.clip();
-    g.fillText(label, Math.max(x0, 0) + 6, top + 14);
-    g.restore();
   }
 
-  /** What's under the pointer on an added track: its title bar (move) or right edge (repeats). */
+  /**
+   * What's under the pointer: a segment's title bar (move), an added track's
+   * right edge (repeats), or its body (select). The top segment wins.
+   */
   function clipAt(clientX, clientY) {
     if (!doc) return null;
     const rect = els.canvas.getBoundingClientRect();
@@ -823,13 +943,17 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     const laneH = (els.canvas.clientHeight - RULER - LOUD_H) / doc.lanes.length;
     const li = Math.floor((y - RULER) / laneH);
     const lane = doc.lanes[li];
-    if (!lane?.loop || y < RULER) return null;
+    if (!lane || y < RULER || li < 0) return null;
     const top = RULER + li * laneH;
     const xOf = (frame) => frame / spp - els.scroller.scrollLeft;
-    const { x0, x1 } = clipBox(lane, xOf);
-    if (x >= x1 - EDGE && x <= x1 + 4) return { i: li, mode: "repeat" };
-    if (x >= x0 && x <= x1 && y - top <= CLIP_HEADER + 2) return { i: li, mode: "move" };
-    return null;
+    for (let k = lane.segs.length - 1; k >= 0; k--) {
+      const seg = lane.segs[k];
+      const { x0, x1 } = segBox(seg, xOf);
+      if (lane.path && x >= x1 - EDGE && x <= x1 + 4) return { i: li, id: seg.id, mode: "repeat" };
+      if (x < x0 || x > x1) continue;
+      return { i: li, id: seg.id, mode: y - top <= CLIP_HEADER + 2 ? "move" : "body" };
+    }
+    return { i: li, id: null, mode: "body" };
   }
 
   /** A timeline frame under the pointer, not stopped at the end (a clip can be dragged past it). */
@@ -841,35 +965,40 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   /** Drag a clip by its title bar (with snapping; Alt for none), or its right edge for repeats. */
   function dragClip(e, hit) {
     const lane = doc.lanes[hit.i];
+    const seg0 = lane.segs.find((g) => g.id === hit.id);
+    if (!seg0) return;
+    const before = snapshot();
+    picked = { lane, id: hit.id };
     const wasPlaying = Boolean(playing);
     stop();
     els.canvas.setPointerCapture(e.pointerId);
     els.canvas.style.cursor = hit.mode === "move" ? "grabbing" : "ew-resize";
     const grab = frameAtFree(e.clientX);
-    const startT = timelinePosition(clips, lane.start);
-    const len = lane.loop.length;
+    const startT = timelinePosition(clips, seg0.at);
+    const len = segmentLength(seg0);
     let pending = false;
+    const set = (next) => {
+      lane.segs = lane.segs.map((g) => (g.id === hit.id ? { ...g, ...next } : g));
+    };
     const move = (ev) => {
       const f = frameAtFree(ev.clientX);
       if (hit.mode === "repeat") {
-        lane.repeats = Math.max(1, Math.round((f - startT) / len));
+        set({ repeats: Math.max(1, Math.round((f - startT) / len)) });
       } else {
         let t = Math.max(0, startT + (f - grab));
         if (!ev.altKey) {
           // Snap the start or the end to the playhead, the take's start and end, the selection, and other clips' edges.
           const targets = [0, playhead, timelineLength(clips), timelinePosition(clips, doc.takeFrames)];
           if (selection) targets.push(...selection);
-          doc.lanes.forEach((l, k) => {
-            if (k !== hit.i && l.loop) targets.push(timelinePosition(clips, l.start), timelinePosition(clips, clipEnd(l.start, l.loop.length, l.repeats)));
-          });
+          for (const l of doc.lanes) for (const g of l.segs) if (g.id !== hit.id) targets.push(timelinePosition(clips, g.at), timelinePosition(clips, segmentEnd(g)));
           const tol = 8 * spp;
-          const total = len * lane.repeats;
+          const total = len * seg0.repeats;
           const a = snap(t, targets, tol);
           const b = snap(t + total, targets, tol);
           if (a.target !== null && (b.target === null || Math.abs(a.value - t) <= Math.abs(b.value - (t + total)))) t = a.value;
           else if (b.target !== null) t = b.value - total;
         }
-        lane.start = Math.max(0, Math.round(takeFrameAt(t)));
+        set({ at: Math.max(0, Math.round(takeFrameAt(t))) });
       }
       if (!pending) {
         pending = true;
@@ -883,6 +1012,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       els.canvas.removeEventListener("pointermove", move);
       els.canvas.removeEventListener("pointerup", up);
       els.canvas.style.cursor = "";
+      if (lane.segs !== before.segs.get(lane)) {
+        undoStack.push(before);
+        redoStack = [];
+      }
       clipChanged(hit.i);
       if (wasPlaying && !playing) void play();
     };
@@ -898,12 +1031,11 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     els.pos.textContent = clock(playhead / r);
     els.sel.textContent = selection ? `${clock(selection[0] / r)} – ${clock(selection[1] / r)} (${clock((selection[1] - selection[0]) / r)})` : "none";
     els.len.textContent = clock(total / r);
-    const n = breakPositions(clips).length + 1;
-    els.parts.textContent = n > 1 ? `${n} parts` : "";
-    els.partsWrap.hidden = n < 2;
     els.cut.disabled = !selection;
     els.crop.disabled = !selection;
-    els.split.disabled = playhead <= 0 || playhead >= total;
+    els.split.disabled = !canSplit();
+    els.split.title = picked ? "Splits the selected track at the playhead (S)" : "Splits every track at the playhead; select a segment to split just its track (S)";
+    els.delSeg.disabled = !picked;
     els.undo.disabled = !undoStack.length;
     els.redo.disabled = !redoStack.length;
     els.play.textContent = playing ? "Pause" : selection ? "Play selection" : "Play";
@@ -1130,12 +1262,12 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       const b = el("button", "secondary icon-sm", sign < 0 ? "◀" : "▶");
       b.type = "button";
       b.title = `${sign < 0 ? "Earlier" : "Later"} by 10 ms (Shift: 1 ms)`;
-      b.addEventListener("click", (e) => setStart(i, lane.start + sign * (e.shiftKey ? 0.001 : 0.01) * doc.rate));
+      b.addEventListener("click", (e) => setStart(i, (placedSeg(i)?.at ?? 0) + sign * (e.shiftKey ? 0.001 : 0.01) * doc.rate));
       return b;
     };
     const toPlayhead = el("button", "secondary", "Move to playhead");
     toPlayhead.type = "button";
-    toPlayhead.title = "Starts this track where the playhead is";
+    toPlayhead.title = "Starts this track (its selected segment) where the playhead is";
     toPlayhead.addEventListener("click", () => setStart(i, takeFrameAt(playhead)));
 
     const loopLabel = el("span", "fx-label", "Loop");
@@ -1154,14 +1286,20 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     const fill = el("button", "secondary", "Fill to end");
     fill.type = "button";
     fill.title = "Loops it until the end of the recording (or the furthest other track)";
-    fill.addEventListener("click", () => setRepeats(i, repeatsToFill(lane.start, lane.loop.length, fillEnd(i))));
+    fill.addEventListener("click", () => {
+      const g = placedSeg(i);
+      if (g) setRepeats(i, repeatsToFill(g.at, segmentLength(g), fillEnd(i)));
+    });
 
     row.append(startLabel, start, nudge(-1), nudge(1), toPlayhead, el("span", "sep"), loopLabel, reps, times, length, fill);
     lane.ui = {
       paint: () => {
-        if (document.activeElement !== start) start.value = secs(lane.start);
-        if (document.activeElement !== reps) reps.value = String(lane.repeats);
-        length.textContent = `of ${secs(lane.loop.length)} s`;
+        const g = placedSeg(i);
+        row.classList.toggle("disabled", !g);
+        if (!g) return;
+        if (document.activeElement !== start) start.value = secs(g.at);
+        if (document.activeElement !== reps) reps.value = String(g.repeats);
+        length.textContent = `of ${secs(segmentLength(g))} s`;
       },
     };
     lane.ui.paint();
@@ -1170,6 +1308,54 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   function showPlacement(i) {
     doc.lanes[i]?.ui?.paint();
+  }
+
+  /**
+   * Pitch shift's row: one slider, a semitone a step, from two octaves down
+   * to two up, centred on 0, with the interval named. Double-click for 0.
+   */
+  function pitchRow(e, fx, i, showCount) {
+    const info = EFFECTS.pitch;
+    const row = el("div", "fx-row pitch-row");
+    row.title = `${info.hint}. Double-click the slider for 0`;
+    const name = el("span", "fx-name", info.label);
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = String(-PITCH_RANGE);
+    input.max = String(PITCH_RANGE);
+    input.step = "1";
+    input.setAttribute("aria-label", `${info.label} in semitones`);
+    const value = el("span", "fx-amount pitch-value");
+    value.title = "Semitones up or down, and the interval";
+    const paint = () => {
+      const v = e.semitones;
+      input.value = String(v);
+      value.textContent = intervalLabel(v);
+      row.classList.toggle("off", v === 0);
+      // The fill runs from the middle (0) to the thumb.
+      const pos = ((v + PITCH_RANGE) / (2 * PITCH_RANGE)) * 100;
+      input.style.setProperty("--from", `${Math.min(50, pos)}%`);
+      input.style.setProperty("--to", `${Math.max(50, pos)}%`);
+    };
+    const set = (v) => {
+      e.semitones = v;
+      paint();
+      showCount();
+      fxChanged();
+    };
+    input.addEventListener("input", () => set(Number(input.value)));
+    input.addEventListener("dblclick", () => set(0));
+    const remove = el("button", "fx-remove", "×");
+    remove.type = "button";
+    remove.title = `Remove ${info.label}`;
+    remove.setAttribute("aria-label", `Remove ${info.label}`);
+    remove.addEventListener("click", () => {
+      doc.fx[i] = withoutEffect(fx, e.id);
+      chainChanged();
+    });
+    paint();
+    row.append(name, input, value, remove);
+    return row;
   }
 
   /**
@@ -1299,8 +1485,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     return row;
   }
 
-  /** Which tracks have their effects open; kept while the strips are redrawn. */
-  const effectsOpen = new Set();
+  /** Tracks whose effects you closed; the rest start open. Kept while the strips are redrawn. */
+  const effectsClosed = new Set();
 
   function el(tag, className, text) {
     const n = document.createElement(tag);
@@ -1350,7 +1536,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         }
 
         const basics = el("div", "strip-basics");
-        if (lane.loop) strip.append(placementControls(i));
+        if (lane.path) strip.append(placementControls(i));
         basics.append(
           slider({ label: "Volume", min: -24, max: 12, step: 0.5, value: fx.volumeDb, format: db, onInput: (v) => ((fx.volumeDb = v), fxChanged()), title: "This track's level in the mix" }),
           slider({ label: "Pan", min: -1, max: 1, step: 0.01, value: fx.pan, format: panLabel, onInput: (v) => ((fx.pan = v), fxChanged()), title: "Where the track sits in the stereo mix" }),
@@ -1358,8 +1544,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
         // The effects, folded away until wanted.
         const details = el("details", "fx-accordion");
-        details.open = effectsOpen.has(i);
-        details.addEventListener("toggle", () => (details.open ? effectsOpen.add(i) : effectsOpen.delete(i)));
+        details.open = !effectsClosed.has(i);
+        details.addEventListener("toggle", () => (details.open ? effectsClosed.delete(i) : effectsClosed.add(i)));
         const summary = el("summary", "", "Effects");
         summary.title = "Shows or hides this track's effects";
         const count = el("span", "fx-count");
@@ -1376,6 +1562,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
           const info = EFFECTS[e.type];
           if (e.type === "eq") {
             list.append(eqRow(e, fx, i, showCount));
+            continue;
+          }
+          if (e.type === "pitch") {
+            list.append(pitchRow(e, fx, i, showCount));
             continue;
           }
           const row = el("div", "fx-row");
@@ -1448,7 +1638,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
           if (kind === "effect") doc.fx[i] = withEffect(fx, key);
           else if (kind === "preset") doc.fx[i] = withPreset(fx, key);
           else return;
-          effectsOpen.add(i);
+          effectsClosed.delete(i);
           chainChanged();
         });
 
@@ -1490,13 +1680,13 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   els.canvas.addEventListener("pointermove", (e) => {
     if (e.buttons) return;
     const hit = clipAt(e.clientX, e.clientY);
-    els.canvas.style.cursor = hit ? (hit.mode === "move" ? "grab" : "ew-resize") : "";
+    els.canvas.style.cursor = hit?.mode === "move" ? "grab" : hit?.mode === "repeat" ? "ew-resize" : "";
   });
 
   els.canvas.addEventListener("pointerdown", (e) => {
     if (!doc || e.button !== 0) return;
     const hit = clipAt(e.clientX, e.clientY);
-    if (hit) return dragClip(e, hit);
+    if (hit && hit.mode !== "body") return dragClip(e, hit);
     els.canvas.setPointerCapture(e.pointerId);
     const wasPlaying = Boolean(playing);
     stop();
@@ -1520,9 +1710,13 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       if (dragging) {
         move(ev);
         if (selection) playhead = selection[0];
+        picked = null;
       } else {
+        // A click: the playhead goes there, and the segment under it is selected.
         selection = null;
         playhead = frameAt(ev.clientX);
+        picked = hit?.id != null ? { lane: doc.lanes[hit.i], id: hit.id } : null;
+        doc.lanes.forEach((_, i) => showPlacement(i));
       }
       update();
       if (wasPlaying) void play();
@@ -1565,7 +1759,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     if (e.code === "Space") {
       document.activeElement?.blur?.();
       togglePlay();
-    } else if (key === "delete" || key === "backspace") cutSelection();
+    } else if (key === "delete" || key === "backspace") {
+      if (selection) cutSelection();
+      else deleteSegment();
+    }
     else if ((e.ctrlKey && key === "z" && e.shiftKey) || (e.ctrlKey && key === "y")) redo();
     else if (e.ctrlKey && key === "z") undo();
     else if (e.ctrlKey && key === "a") {
@@ -1577,6 +1774,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     else if (key === "l") toggleLoop();
     else if (key === "escape") {
       selection = null;
+      picked = null;
       update();
     } else if (key === "home") {
       stop();
@@ -1733,7 +1931,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   async function addTrackAt(audio, at, label, sourceName, audioR = null) {
     const n = doc.nextTrack++;
     const lane = makeTrackLane(
-      { label: label || `Track ${n}`, loop: audio.slice(), loopR: audioR ? audioR.slice() : null, start: takeFrameAt(at), repeats: 1, sourceName },
+      { label: label || `Track ${n}`, loop: audio.slice(), loopR: audioR ? audioR.slice() : null, segs: [{ at: takeFrameAt(at) }], sourceName },
       doc.lanes[0].data.length,
     );
     doc.lanes.push(lane);
@@ -1773,9 +1971,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     const lane = doc.lanes[i];
     stop();
     await api.trashTake(lane.path);
+    if (picked?.lane === lane) picked = null;
     doc.lanes.splice(i, 1);
     doc.fx.splice(i, 1);
-    effectsOpen.clear();
+    effectsClosed.clear();
     lanesChanged();
   }
 
@@ -2033,7 +2232,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       const mp3 = els.bits.value === "mp3";
       const bits = mp3 ? 32 : Number(els.bits.value);
       const base = safeFileName(els.name.value || `${doc.base} edit`);
-      const pieces = els.eachPart.checked && !els.partsWrap.hidden ? parts(clips) : [clips];
+      const pieces = [clips];
       const separate = doc.lanes.length === 1 || els.separate.checked;
       // Each track on its own (mono, its own effects), or everything as one stereo mix.
       const outputs = separate
@@ -2044,7 +2243,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
         for (const o of outputs) {
           // The master (gain, limiter) is for the stereo mix; a track exported on its own keeps its level.
           const chs = await renderThroughEffects(o.lanes, pieces[p], o.channels, { master: doc.master, mixing: o.mixing });
-          const name = [base, pieces.length > 1 ? `Part ${p + 1}` : "", o.suffix].filter(Boolean).join(" - ");
+          const name = [base, o.suffix].filter(Boolean).join(" - ");
           if (mp3) {
             written.push(await api.writeMp3({ folder: doc.folder, base: name, channels: chs, rate: doc.rate, kbps: 320 }));
             continue;
@@ -2078,9 +2277,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   els.back.addEventListener("click", close);
   els.play.addEventListener("click", togglePlay);
   els.loop.addEventListener("click", toggleLoop);
+  els.split.addEventListener("click", splitHere);
+  els.delSeg.addEventListener("click", deleteSegment);
   els.cut.addEventListener("click", cutSelection);
   els.crop.addEventListener("click", cropSelection);
-  els.split.addEventListener("click", splitHere);
   els.undo.addEventListener("click", undo);
   els.redo.addEventListener("click", redo);
   els.zoomIn.addEventListener("click", () => setZoom(spp / 1.6));
@@ -2119,8 +2319,6 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     masterChanged();
   });
   els.normalize.addEventListener("click", () => void normalize());
-  // Parts only matter once there's a split.
-  els.eachPart.addEventListener("change", update);
   for (const el of [els.name, els.separate, els.bits]) el.addEventListener("change", saveSoon);
   // Scrolling and zooming are remembered too.
   els.scroller.addEventListener("scroll", saveSoon, { passive: true });

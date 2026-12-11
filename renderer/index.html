@@ -42,19 +42,15 @@
             <div class="meter-row" data-ch="0">
               <button class="arm" type="button" aria-pressed="true">Input 1</button>
               <div class="meter" title="This input's level as it comes in. The white line holds the last peak"><div class="fill"></div><div class="cover"></div><div class="hold"></div></div>
-              <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset.">CLIP</button>
+              <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset. Set levels with the gain knobs on the Scarlett: peaks around −12, and never let CLIP light. Hear yourself through the interface's Direct Monitor.">CLIP</button>
             </div>
             <div class="meter-row" data-ch="1">
               <button class="arm" type="button" aria-pressed="true">Input 2</button>
               <div class="meter" title="This input's level as it comes in. The white line holds the last peak"><div class="fill"></div><div class="cover"></div><div class="hold"></div></div>
-              <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset.">CLIP</button>
+              <button class="clip" type="button" title="Lights if the input hits 0 dB. Click to reset. Set levels with the gain knobs on the Scarlett: peaks around −12, and never let CLIP light. Hear yourself through the interface's Direct Monitor.">CLIP</button>
             </div>
             <div class="scale" id="scale" title="Level in dB below full scale. 0 is the most a file can hold; past it, it clips"></div>
           </div>
-          <p class="hint levels-hint">
-            Set levels with the gain knobs on the Scarlett: peaks around −12, and never let CLIP light. Hear yourself through the interface's
-            Direct Monitor.
-          </p>
 
           <div class="transport">
             <button id="record" type="button" aria-label="Start recording" title="Starts and stops recording the inputs that are on (Space)"><span></span></button>
@@ -82,7 +78,20 @@
         </section>
 
         <section class="takes-panel">
-          <h2 title="Everything recorded in this folder, newest first">Takes <span id="take-count" class="count"></span></h2>
+          <div class="takes-head">
+            <h2 title="Everything recorded in this folder, newest first">Takes <span id="take-count" class="count"></span></h2>
+            <button id="delete-all" type="button" class="danger" title="Moves every take in this folder to the Recycle Bin, after you confirm" hidden>Delete all</button>
+          </div>
+          <dialog id="delete-all-dialog" class="confirm" aria-labelledby="delete-all-title">
+            <form method="dialog">
+              <h3 id="delete-all-title">Delete all takes?</h3>
+              <p id="delete-all-text"></p>
+              <div class="confirm-actions">
+                <button value="cancel" type="submit" class="secondary" autofocus>Cancel</button>
+                <button value="delete" type="submit" class="danger" id="delete-all-confirm">Delete all</button>
+              </div>
+            </form>
+          </dialog>
           <p id="no-takes" class="empty">Nothing recorded in this folder yet. Press record, or the space bar, to make the first take.</p>
           <ul id="takes"></ul>
         </section>
@@ -102,11 +111,15 @@
         <span class="sep"></span>
         <button id="ed-cut" type="button" class="secondary" title="Removes the selection from the take (Delete)">Cut</button>
         <button id="ed-crop" type="button" class="secondary" title="Keeps only the selection (C)">Crop</button>
-        <button id="ed-split" type="button" class="secondary" title="Starts a new part at the playhead, exported as its own file (S)">Split</button>
         <span class="sep"></span>
-        <button id="ed-undo" type="button" class="secondary" title="Undoes the last cut, crop or split (Ctrl+Z)">Undo</button>
+        <button id="ed-split" type="button" class="secondary" title="Splits the selected track at the playhead (S)">Split</button>
+        <button id="ed-del-seg" type="button" class="secondary" title="Deletes the selected segment, leaving silence where it was (Delete)">Delete segment</button>
+        <span class="sep"></span>
+        <button id="ed-undo" type="button" class="secondary" title="Undoes the last cut, crop, split, delete or move (Ctrl+Z)">Undo</button>
         <button id="ed-redo" type="button" class="secondary" title="Redoes what was undone (Ctrl+Y)">Redo</button>
         <span class="grow"></span>
+        <label class="ed-output" title="Where playback is heard. The same choice as Play on in the recorder">Play on <select id="ed-output" title="The speakers or headphones playback goes to. System default follows Windows"></select></label>
+        <span class="sep"></span>
         <button id="ed-zoom-out" type="button" class="secondary icon" title="Zoom out (−)" aria-label="Zoom out">−</button>
         <button id="ed-fit" type="button" class="secondary" title="Show the whole take">Fit</button>
         <button id="ed-zoom-in" type="button" class="secondary icon" title="Zoom in (+)" aria-label="Zoom in">+</button>
@@ -125,9 +138,8 @@
         <span title="Where playback starts">Playhead <b id="ed-pos">0:00.000</b></span>
         <span title="The selected range, and how long it is">Selection <b id="ed-sel">none</b></span>
         <span title="How long the take is, after edits">Length <b id="ed-len">0:00.000</b></span>
-        <span id="ed-parts" title="The take splits into this many parts on export"></span>
         <span class="grow"></span>
-        <span class="hint keys" title="Keyboard shortcuts in the editor"><kbd>Space</kbd> play <kbd>Del</kbd> cut <kbd>C</kbd> crop <kbd>S</kbd> split <kbd>L</kbd> loop <kbd>Ctrl</kbd>+scroll zoom</span>
+        <span class="hint keys" title="Keyboard shortcuts in the editor"><kbd>Space</kbd> play <kbd>Del</kbd> cut or delete segment <kbd>C</kbd> crop <kbd>S</kbd> split <kbd>L</kbd> loop <kbd>Ctrl</kbd>+scroll zoom</span>
       </div>
 
       <div class="editor-cols">
@@ -188,7 +200,6 @@
                 <select id="ed-bits"></select>
               </label>
               <label class="check" id="ed-sep-wrap" title="On: each track as its own mono file, with its effects. Off: one stereo mix, with pan, mute, solo and the master."><input id="ed-separate" type="checkbox" /> Separate file for each track</label>
-              <label class="check" id="ed-parts-wrap" title="One file per part, split where you pressed Split"><input id="ed-each-part" type="checkbox" checked /> Each part as its own file</label>
               <button id="ed-export" type="button" class="primary" title="Writes the files to the take's folder">Export</button>
             </div>
             <p id="ed-result" class="small" hidden></p>

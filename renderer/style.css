@@ -450,9 +450,6 @@ body.recording .brand::before {
   transform: translateX(-50%);
 }
 
-.levels-hint {
-  margin: 12px 0 0;
-}
 
 /* Transport: the one loud thing. */
 .transport {
@@ -580,6 +577,49 @@ body.recording .brand::before {
 .takes-panel h2 {
   font-size: 18px;
   margin: 4px 0 14px;
+}
+
+.takes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 14px;
+}
+
+.takes-head h2 {
+  margin: 0;
+}
+
+dialog.confirm {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-panel);
+  padding: 22px 24px 18px;
+  max-width: 420px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+dialog.confirm::backdrop {
+  background: rgba(8, 10, 14, 0.6);
+}
+
+dialog.confirm h3 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+
+dialog.confirm p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .count {
@@ -1443,6 +1483,37 @@ h2[data-pop]::after {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
 }
 
+/* Pitch shift: a wider readout for the interval, and a centre-zero fill like the Equalizer's. */
+.fx-row.pitch-row {
+  grid-template-columns: 120px 1fr 150px 28px;
+}
+
+.pitch-value {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-row.pitch-row input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--raised) var(--from, 50%),
+    var(--accent) var(--from, 50%),
+    var(--accent) var(--to, 50%),
+    var(--raised) var(--to, 50%)
+  );
+}
+
 .eq-row.off .eq-curve {
   opacity: 0.6;
+}
+
+.ed-output {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted, #8d96a8);
+  font-size: 13px;
+}
+.ed-output select {
+  max-width: 240px;
 }
