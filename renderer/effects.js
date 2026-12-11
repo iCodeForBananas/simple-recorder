@@ -13,7 +13,10 @@
  * graph needs a browser.
  */
 
-/** Every effect there is, in the order the "Add effect" list shows them. `tail` is how long it rings after the audio stops. */
+/**
+ * Every effect there is, in the order the "Add effect" list shows them. `tail` is how long it rings after the audio stops.
+ * `hidden` ones are left out of the list: they don't belong on an acoustic folk-pop demo.
+ */
 export const EFFECTS = {
   // EQ and tone
   eq: { label: "Equalizer", group: "EQ & tone", hint: "Bass, mid, high and treble, each up or down by as much as 12 dB", bands: true },
@@ -35,26 +38,26 @@ export const EFFECTS = {
   // Drive and colour
   tape: { label: "Tape", group: "Drive & color", hint: "Gentle tape warmth: soft saturation, rounder top" },
   saturation: { label: "Saturation", group: "Drive & color", hint: "Harmonic drive, from warm to gritty" },
-  overdrive: { label: "Overdrive", group: "Drive & color", hint: "Amp-style crunch" },
-  distortion: { label: "Distortion", group: "Drive & color", hint: "Heavy, fuzzy clipping" },
-  bitcrusher: { label: "Bitcrusher", group: "Drive & color", hint: "Lo-fi digital grit: fewer bits, lower sample rate" },
-  telephone: { label: "Telephone", group: "Drive & color", hint: "Thin, band-limited, old-radio sound" },
+  overdrive: { label: "Overdrive", group: "Drive & color", hint: "Amp-style crunch", hidden: true },
+  distortion: { label: "Distortion", group: "Drive & color", hint: "Heavy, fuzzy clipping", hidden: true },
+  bitcrusher: { label: "Bitcrusher", group: "Drive & color", hint: "Lo-fi digital grit: fewer bits, lower sample rate", hidden: true },
+  telephone: { label: "Telephone", group: "Drive & color", hint: "Thin, band-limited, old-radio sound", hidden: true },
   // Pitch
   octave: { label: "Octave down", group: "Pitch", hint: "Adds a copy an octave lower; at 100 only the low copy, so a guitar plays bass" },
   pitch: { label: "Pitch shift", group: "Pitch", hint: "Moves the whole track up or down by any interval, up to two octaves", semitones: true },
   // Modulation
   chorus: { label: "Chorus", group: "Modulation", hint: "Shimmering, slightly detuned second copy" },
-  flanger: { label: "Flanger", group: "Modulation", hint: "Sweeping jet-plane whoosh" },
-  phaser: { label: "Phaser", group: "Modulation", hint: "Swirling, sweeping notches" },
-  vibrato: { label: "Vibrato", group: "Modulation", hint: "Wobbles the pitch up and down" },
-  tremolo: { label: "Tremolo", group: "Modulation", hint: "Pulses the volume five times a second" },
-  autopan: { label: "Auto-pan", group: "Modulation", hint: "Moves the sound left and right" },
+  flanger: { label: "Flanger", group: "Modulation", hint: "Sweeping jet-plane whoosh", hidden: true },
+  phaser: { label: "Phaser", group: "Modulation", hint: "Swirling, sweeping notches", hidden: true },
+  vibrato: { label: "Vibrato", group: "Modulation", hint: "Wobbles the pitch up and down", hidden: true },
+  tremolo: { label: "Tremolo", group: "Modulation", hint: "Pulses the volume five times a second", hidden: true },
+  autopan: { label: "Auto-pan", group: "Modulation", hint: "Moves the sound left and right", hidden: true },
   // Delay
   doubler: { label: "Doubler", group: "Delay", hint: "Sounds like two takes, spread left and right" },
   slapback: { label: "Slapback delay", group: "Delay", hint: "One quick echo, rockabilly style", tail: 0.6 },
   echo: { label: "Echo", group: "Delay", hint: "Repeating echoes that fade out", tail: 3 },
   dotted: { label: "Dotted echo", group: "Delay", hint: "Soft, dark repeats spread left and right; the loop-pedal pop sound", tail: 3 },
-  pingpong: { label: "Ping-pong delay", group: "Delay", hint: "Echoes bouncing between left and right", tail: 3 },
+  pingpong: { label: "Ping-pong delay", group: "Delay", hint: "Echoes bouncing between left and right", hidden: true, tail: 3 },
   tapeecho: { label: "Tape echo", group: "Delay", hint: "Warm, darkening, slightly gritty repeats", tail: 3.5 },
   // Reverb
   room: { label: "Room reverb", group: "Reverb", hint: "A small room around the sound", tail: 1.2 },
@@ -62,31 +65,45 @@ export const EFFECTS = {
   plate: { label: "Plate reverb", group: "Reverb", hint: "Bright, smooth studio reverb, classic on vocals", tail: 2.2 },
   hall: { label: "Hall reverb", group: "Reverb", hint: "A concert hall with a long tail", tail: 3.5 },
   spring: { label: "Spring reverb", group: "Reverb", hint: "The twangy reverb in guitar amps", tail: 2 },
-  cathedral: { label: "Cathedral reverb", group: "Reverb", hint: "Huge, dark, very long tail", tail: 6.5 },
+  cathedral: { label: "Cathedral reverb", group: "Reverb", hint: "Huge, dark, very long tail", hidden: true, tail: 6.5 },
 };
 
-/** Whole chains for a kind of track; choosing one replaces the track's effects. Amounts are 0..100. */
+/**
+ * Whole chains for a kind of track; choosing one replaces the track's
+ * effects. Amounts are 0..100. These are for acoustic folk-pop demos: each
+ * one should sound like a good mic in a good room, not like an effect, so
+ * amounts stay low, reverbs are short and mostly felt, and nothing smears
+ * the pick or the consonants. The editor also level-matches a preset when
+ * it's chosen, so it changes the sound, not how loud the track is.
+ */
 export const PRESETS = [
-  { key: "vocal", label: "Lead vocal", effects: [["lowcut", 40], ["mud", 30], ["deesser", 40], ["compressor", 50], ["presence", 40], ["air", 25], ["plate", 25]] },
-  { key: "backing", label: "Backing vocals", effects: [["lowcut", 50], ["deesser", 40], ["compressor", 45], ["highcut", 20], ["doubler", 40], ["hall", 35]] },
-  { key: "rap", label: "Rap vocal", effects: [["lowcut", 45], ["gate", 20], ["deesser", 35], ["compressor", 65], ["presence", 45], ["slapback", 15], ["room", 10]] },
-  { key: "acoustic", label: "Acoustic guitar", effects: [["lowcut", 30], ["mud", 40], ["compressor", 30], ["brightness", 30], ["room", 25]] },
-  // Singer-songwriter sounds: soft and close (Hayd), bright and wide (Ed Sheeran).
-  { key: "haydguitar", label: "Hayd-style intimate guitar", effects: [["lowcut", 25], ["mud", 35], ["body", 25], ["compressor", 30], ["warmth", 25], ["chamber", 30]] },
-  { key: "haydvocal", label: "Hayd-style breathy vocal", effects: [["lowcut", 45], ["mud", 30], ["deesser", 45], ["compressor", 55], ["air", 45], ["sparkle", 20], ["chamber", 35]] },
-  { key: "edstrum", label: "Ed Sheeran-style bright strum", effects: [["lowcut", 40], ["mud", 50], ["compressor", 55], ["presence", 35], ["sparkle", 40], ["chorus", 15], ["plate", 15]] },
-  { key: "edloop", label: "Ed Sheeran-style loop pedal guitar", effects: [["lowcut", 35], ["mud", 45], ["parallel", 40], ["presence", 30], ["sparkle", 30], ["doubler", 30], ["dotted", 20], ["hall", 20]] },
-  { key: "edvocal", label: "Ed Sheeran-style doubled vocal", effects: [["lowcut", 50], ["mud", 25], ["deesser", 40], ["compressor", 65], ["presence", 45], ["air", 30], ["doubler", 30], ["slapback", 15], ["plate", 20]] },
-  { key: "fingerstyle", label: "Warm fingerstyle", effects: [["lowcut", 20], ["body", 30], ["compressor", 25], ["warmth", 35], ["highcut", 10], ["room", 25]] },
-  { key: "ballad", label: "Big ballad vocal", effects: [["lowcut", 45], ["deesser", 40], ["compressor", 55], ["presence", 35], ["air", 35], ["dotted", 25], ["hall", 40]] },
-  { key: "electric", label: "Electric guitar", effects: [["lowcut", 25], ["overdrive", 35], ["presence", 30], ["slapback", 20], ["spring", 20]] },
-  { key: "bass", label: "Bass", effects: [["highcut", 30], ["eq", { bass: 3, mid: -3, high: 2, treble: 0 }], ["compressor", 60], ["tape", 30]] },
+  // Vocals
+  { key: "vocal", group: "Vocals", label: "Natural lead vocal", effects: [["lowcut", 35], ["mud", 20], ["deesser", 30], ["compressor", 30], ["presence", 12], ["air", 12], ["room", 12]] },
+  { key: "closevocal", group: "Vocals", label: "Close, intimate vocal", effects: [["lowcut", 40], ["mud", 25], ["deesser", 35], ["compressor", 35], ["warmth", 12], ["air", 18], ["chamber", 12]] },
+  { key: "storyteller", group: "Vocals", label: "Dry storyteller vocal", effects: [["lowcut", 35], ["mud", 20], ["deesser", 30], ["compressor", 35], ["presence", 18], ["room", 6]] },
+  { key: "chorusvocal", group: "Vocals", label: "Lifted chorus vocal", effects: [["lowcut", 40], ["mud", 15], ["deesser", 35], ["compressor", 40], ["presence", 18], ["air", 20], ["doubler", 12], ["plate", 14]] },
+  { key: "harmony", group: "Vocals", label: "Harmony / backing vocal", effects: [["lowcut", 55], ["mud", 20], ["deesser", 40], ["compressor", 40], ["highcut", 15], ["doubler", 20], ["chamber", 18]] },
+  { key: "singalong", group: "Vocals", label: "Group singalong", effects: [["lowcut", 50], ["mud", 25], ["deesser", 30], ["compressor", 40], ["doubler", 30], ["room", 22]] },
+  { key: "vintagevocal", group: "Vocals", label: "Old-time folk vocal", effects: [["lowcut", 45], ["highcut", 25], ["compressor", 30], ["tape", 20], ["warmth", 12], ["spring", 10]] },
+  // Guitars
+  { key: "strum", group: "Guitars", label: "Steel-string strum", effects: [["lowcut", 30], ["mud", 30], ["compressor", 25], ["sparkle", 12], ["room", 12]] },
+  { key: "fingerpicked", group: "Guitars", label: "Fingerpicked guitar", effects: [["lowcut", 20], ["mud", 20], ["body", 12], ["compressor", 20], ["sparkle", 10], ["room", 12]] },
+  { key: "capopop", group: "Guitars", label: "Bright capo pop strum", effects: [["lowcut", 35], ["mud", 35], ["compressor", 30], ["presence", 12], ["sparkle", 18], ["plate", 10]] },
+  { key: "doubledstrum", group: "Guitars", label: "Wide double-tracked strum", effects: [["lowcut", 35], ["mud", 30], ["compressor", 30], ["sparkle", 12], ["doubler", 28], ["room", 14]] },
+  { key: "nylon", group: "Guitars", label: "Warm nylon guitar", effects: [["lowcut", 20], ["body", 12], ["warmth", 18], ["compressor", 15], ["highcut", 10], ["chamber", 12]] },
+  { key: "percussive", group: "Guitars", label: "Percussive slap guitar", effects: [["lowcut", 25], ["mud", 30], ["parallel", 25], ["presence", 12], ["room", 10]] },
+  { key: "bedroom", group: "Guitars", label: "Warm bedroom demo guitar", effects: [["lowcut", 30], ["highcut", 25], ["tape", 22], ["warmth", 15], ["compressor", 20], ["room", 14]] },
+  { key: "swell", group: "Guitars", label: "Ambient swell guitar", effects: [["lowcut", 40], ["mud", 20], ["compressor", 20], ["dotted", 15], ["hall", 22]] },
+  // Other instruments
+  { key: "piano", group: "Other instruments", label: "Upright piano", effects: [["lowcut", 20], ["mud", 25], ["compressor", 20], ["warmth", 10], ["room", 16]] },
+  { key: "banjo", group: "Other instruments", label: "Banjo / mandolin", effects: [["lowcut", 45], ["mud", 15], ["compressor", 25], ["warmth", 10], ["room", 12]] },
+  { key: "fiddle", group: "Other instruments", label: "Fiddle / violin", effects: [["lowcut", 40], ["mud", 15], ["compressor", 20], ["warmth", 10], ["chamber", 16]] },
+  { key: "harmonica", group: "Other instruments", label: "Harmonica", effects: [["lowcut", 45], ["highcut", 20], ["compressor", 30], ["tape", 15], ["spring", 10]] },
+  { key: "uprightbass", group: "Other instruments", label: "Upright / acoustic bass", effects: [["highcut", 30], ["mud", 20], ["eq", { bass: 2, mid: -2, high: 1, treble: 0 }], ["compressor", 40], ["tape", 15]] },
   // A guitar an octave down is a bass's range (low E 82 Hz becomes 41 Hz); the rest takes off the guitar's bite and adds a bass's weight.
-  { key: "guitarbass", label: "Guitar to bass", effects: [["octave", 100], ["highcut", 75], ["eq", { bass: 5, mid: -2, high: -4, treble: -6 }], ["compressor", 60], ["tape", 25]] },
-  { key: "piano", label: "Piano / keys", effects: [["lowcut", 20], ["mud", 25], ["compressor", 25], ["brightness", 15], ["hall", 25]] },
-  { key: "lofi", label: "Lo-fi", effects: [["highcut", 45], ["bitcrusher", 25], ["tape", 50], ["telephone", 30], ["room", 20]] },
-  { key: "ambient", label: "Ambient wash", effects: [["chorus", 30], ["tapeecho", 30], ["cathedral", 45]] },
-  { key: "wide", label: "Big and wide", effects: [["doubler", 50], ["chorus", 20], ["hall", 35]] },
+  { key: "guitarbass", group: "Other instruments", label: "Guitar to bass", effects: [["octave", 100], ["highcut", 75], ["eq", { bass: 4, mid: -2, high: -4, treble: -6 }], ["compressor", 40], ["tape", 15]] },
+  { key: "stomp", group: "Other instruments", label: "Foot stomp / kick", effects: [["highcut", 35], ["eq", { bass: 4, mid: -3, high: 0, treble: 0 }], ["compressor", 40], ["room", 10]] },
+  { key: "shaker", group: "Other instruments", label: "Shaker / hand percussion", effects: [["lowcut", 60], ["compressor", 20], ["room", 15]] },
 ];
 
 /**

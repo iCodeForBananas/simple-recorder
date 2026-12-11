@@ -66,11 +66,11 @@ describe("effect chain", () => {
   });
 });
 
-describe("singer-songwriter presets", () => {
-  it("has the Hayd and Ed Sheeran chains for guitar and vocal", () => {
-    for (const key of ["haydguitar", "haydvocal", "edstrum", "edloop", "edvocal", "fingerstyle", "ballad"]) {
-      expect(PRESETS.find((p) => p.key === key), key).toBeTruthy();
-    }
+describe("acoustic folk-pop presets", () => {
+  it("covers vocals, guitars and other instruments", () => {
+    const groups = new Set(PRESETS.map((p) => p.group));
+    expect([...groups]).toEqual(["Vocals", "Guitars", "Other instruments"]);
+    expect(PRESETS.length).toBeGreaterThanOrEqual(15);
   });
 
   it("preset keys are unique", () => {
@@ -78,9 +78,18 @@ describe("singer-songwriter presets", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("the new echo and reverb ring on after the audio", () => {
-    expect(tailSeconds([withPreset(defaultFx(), "ballad")])).toBeGreaterThanOrEqual(3);
-    expect(tailSeconds([withPreset(defaultFx(), "haydguitar")])).toBeGreaterThanOrEqual(2);
+  it("is gentle: no effect past 45 but the low cut and the octave, and reverb and echo stay subtle", () => {
+    for (const p of PRESETS) {
+      for (const [type, amount] of p.effects) {
+        if (type === "eq" || type === "octave" || type === "lowcut" || type === "highcut") continue;
+        expect(amount, `${p.key} ${type}`).toBeLessThanOrEqual(45);
+        if (EFFECTS[type].tail) expect(amount, `${p.key} ${type}`).toBeLessThanOrEqual(25);
+      }
+    }
+  });
+
+  it("uses only effects the Add list offers", () => {
+    for (const p of PRESETS) for (const [type] of p.effects) expect(EFFECTS[type].hidden, `${p.key} ${type}`).toBeFalsy();
   });
 });
 
@@ -149,8 +158,8 @@ describe("Equalizer", () => {
   });
 
   it("a preset sets its bands", () => {
-    const [e] = withPreset(defaultFx(), "bass").effects.filter((x) => x.type === "eq");
-    expect(e.gains).toEqual({ bass: 3, mid: -3, high: 2, treble: 0 });
+    const [e] = withPreset(defaultFx(), "uprightbass").effects.filter((x) => x.type === "eq");
+    expect(e.gains).toEqual({ bass: 2, mid: -2, high: 1, treble: 0 });
     expect(e.amount).toBe(100);
   });
 });
