@@ -7,6 +7,10 @@ import {
   joinAt,
   joinPositions,
   loopPosition,
+  segmentEnd,
+  splitSegment,
+  segmentAt,
+  bakeSegments,
   bakeTrack,
   clipEnd,
   repeatsToFill,
@@ -183,5 +187,74 @@ describe("added tracks as clips", () => {
     const { audio, offset } = trimSilence(Float32Array.from([0, 0, 0.5, 0, 0.25, 0]));
     expect(Array.from(audio)).toEqual([0.5, 0, 0.25]);
     expect(offset).toBe(2);
+  });
+});
+
+describe("segments", () => {
+  const src = { l: Float32Array.from([1, 2, 3, 4]), r: null };
+  let id = 100;
+  const makeId = () => id++;
+  const seg = (s0, s1, at, repeats = 1) => ({ id: 1, src, s0, s1, at, repeats });
+  const heard = (segs, frames) => Array.from(bakeSegments(segs, frames));
+
+  it("lays segments out at their places, later ones on top", () => {
+    expect(heard([seg(0, 4, 1)], 6)).toEqual([0, 1, 2, 3, 4, 0]);
+    expect(heard([seg(0, 4, 0), seg(2, 4, 1)], 5)).toEqual([1, 3, 4, 4, 0]);
+  });
+
+  it("splitting plays exactly what the one segment did", () => {
+    const one = seg(0, 4, 2);
+    const two = splitSegment(one, 4, makeId);
+    expect(two.map(({ s0, s1, at, repeats }) => [s0, s1, at, repeats])).toEqual([
+      [0, 2, 2, 1],
+      [2, 4, 4, 1],
+    ]);
+    expect(heard(two, 8)).toEqual(heard([one], 8));
+  });
+
+  it("splitting a looped segment keeps every pass, in up to four pieces", () => {
+    const looped = seg(0, 4, 0, 3); // 12 frames: 1234 1234 1234
+    const pieces = splitSegment(looped, 6, makeId); // in the second pass, 2 in
+    expect(pieces.map(({ s0, s1, at, repeats }) => [s0, s1, at, repeats])).toEqual([
+      [0, 4, 0, 1],
+      [0, 2, 4, 1],
+      [2, 4, 6, 1],
+      [0, 4, 8, 1],
+    ]);
+    expect(heard(pieces, 12)).toEqual(heard([looped], 12));
+    const onSeam = splitSegment(looped, 4, makeId);
+    expect(onSeam.map(({ at, repeats }) => [at, repeats])).toEqual([
+      [0, 1],
+      [4, 2],
+    ]);
+    expect(heard(onSeam, 12)).toEqual(heard([looped], 12));
+  });
+
+  it("splitting outside or at an edge changes nothing", () => {
+    const one = seg(0, 4, 2);
+    expect(splitSegment(one, 2, makeId)).toEqual([one]);
+    expect(splitSegment(one, 6, makeId)).toEqual([one]);
+    expect(splitSegment(one, 9, makeId)).toEqual([one]);
+  });
+
+  it("deleting a piece leaves silence where it was", () => {
+    const [a, b] = splitSegment(seg(0, 4, 0), 2, makeId);
+    expect(heard([a], 4)).toEqual([1, 2, 0, 0]);
+    expect(heard([b], 4)).toEqual([0, 0, 3, 4]);
+  });
+
+  it("finds the segment under a frame, the top one where they overlap", () => {
+    const a = { ...seg(0, 4, 0), id: 1 };
+    const b = { ...seg(0, 2, 3), id: 2 };
+    expect(segmentAt([a, b], 3).id).toBe(2);
+    expect(segmentAt([a, b], 1).id).toBe(1);
+    expect(segmentAt([a, b], 9)).toBeNull();
+    expect(segmentEnd(seg(0, 4, 2, 3))).toBe(14);
+  });
+
+  it("plays the right channel of a stereo segment, the left of a mono one", () => {
+    const stereo = { id: 1, src: { l: Float32Array.from([1, 1]), r: Float32Array.from([2, 2]) }, s0: 0, s1: 2, at: 0, repeats: 1 };
+    expect(Array.from(bakeSegments([stereo], 2, "r"))).toEqual([2, 2]);
+    expect(Array.from(bakeSegments([seg(0, 2, 0)], 2, "r"))).toEqual([1, 2]);
   });
 });

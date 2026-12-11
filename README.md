@@ -13,9 +13,11 @@ audio interface) to WAV files, and does nothing else.
 - Writes straight to `Music\Recordings` (changeable) while it records, so a
   take of any length uses no memory, and a crash keeps what was recorded.
 - Takes are listed with a player, rename, Edit, Show in folder, and Delete (to
-  the Recycle Bin). Inputs recorded as separate files are listed as one take:
+  the Recycle Bin), plus Delete all in the header, after a confirmation. Inputs recorded as separate files are listed as one take:
   one name, one player that plays them together in sync, one Edit, one
-  Delete. The files stay separate on disk.
+  Delete. The files stay separate on disk. The player plays every input in
+  the middle, in both ears: a stereo take's two inputs are added together
+  rather than played hard left and right.
 - Pressing Record stops any take that's playing, and takes don't play while
   one records.
 - Record from one device, play back on another: playback defaults to the
@@ -33,7 +35,9 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   move along, Ctrl+scroll (or + and −) to zoom.
 - Space plays, or plays the selection. Loop (L, or the Loop button on any take)
   starts again from the beginning at the end, or goes round the selection. Delete cuts the selection, C crops to
-  it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
+  it. Every track is made of segments: click one to select it, S splits the selected track (or every track) at
+  the playhead, Delete removes the selected segment (leaving silence), and its title bar drags it somewhere
+  else. Ctrl+Z / Ctrl+Y undo and redo all of it. Play on picks the playback device here too.
 - Add tracks to a take. Record one (pick Input 1 or 2, press Record): the
   take plays from the playhead and the input is recorded in time with it,
   corrected for the output's and the input's latency (ASIO reports its own). Or add
@@ -52,20 +56,28 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
 - Each track has volume, pan (both start in the middle), mute and solo, and
   an Effects accordion: add effects one at a time, each with a wide 0 to 100
   slider, or start from a preset chain (lead vocal, backing vocals, rap
-  vocal, acoustic and electric guitar, bass, piano, lo-fi, ambient, big and
-  wide). The effects:
+  vocal, acoustic and electric guitar, bass, guitar to bass, piano, lo-fi,
+  ambient, big and wide, and singer-songwriter chains: Hayd-style intimate
+  guitar and breathy vocal, Ed Sheeran-style bright strum, loop pedal guitar
+  and doubled vocal, warm fingerstyle, big ballad vocal). The effects:
   - EQ & tone: equalizer (bass 100 Hz, mid 800 Hz, high 3.5 kHz, treble
     10 kHz, each ±12 dB, with its curve drawn as you move them), low cut, high
-    cut, clean up mud, warmth, presence, brightness, air
+    cut, clean up mud, acoustic body, warmth, presence, brightness, string
+    sparkle, air
   - Dynamics: compressor, parallel compression, limiter, noise gate, de-esser
   - Drive & color: tape, saturation, overdrive, distortion, bitcrusher, telephone
+  - Pitch: octave down (an octave-lower copy blended in; at 100 only that,
+    which with the "guitar to bass" preset makes a guitar track a bass part.
+    It runs 15 to 40 ms behind, and is cleanest on single notes; chords
+    blur), and pitch shift (any interval, a semitone at a time, up to two
+    octaves up or down, with the interval named: "+7 · 5th")
   - Modulation: chorus, flanger, phaser, vibrato, tremolo, auto-pan
-  - Delay: doubler, slapback, echo, ping-pong, tape echo
-  - Reverb: room, plate, hall, spring, cathedral
+  - Delay: doubler, slapback, echo, dotted echo, ping-pong, tape echo
+  - Reverb: room, warm chamber, plate, hall, spring, cathedral
 - Export writes new WAVs next to the take, never changing it, as 32-bit float
   unless you pick otherwise: a file per track (each with its own effects; the
   default for inputs recorded separately) or one stereo mix (with pan, mute
-  and solo), and a file per part if you split. A track with no effects comes
+  and solo). A track with no effects comes
   out bit for bit, and so does one whose effects are all at 0. Reverbs and
   echoes ring on past the end. Cuts get a 4 ms fade
   each side so they don't click.

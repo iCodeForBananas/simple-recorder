@@ -26,6 +26,7 @@ const els = {
   device: $("#device"),
   rate: $("#rate"),
   output: $("#output"),
+  edOutput: $("#ed-output"),
   playVolume: $("#play-volume"),
   playVolumeValue: $("#play-volume-value"),
   recorderView: $("#recorder-view"),
@@ -45,6 +46,10 @@ const els = {
   openFolder: $("#open-folder"),
   takes: $("#takes"),
   takeCount: $("#take-count"),
+  deleteAll: $("#delete-all"),
+  deleteAllDialog: $("#delete-all-dialog"),
+  deleteAllText: $("#delete-all-text"),
+  deleteAllConfirm: $("#delete-all-confirm"),
   noTakes: $("#no-takes"),
 };
 
@@ -218,6 +223,9 @@ function listOutputs(all) {
   );
   // A saved output that's been unplugged falls back to the default.
   els.output.value = outputs.some((d) => d.deviceId === settings.outputId) ? settings.outputId : "";
+  // The editor has the same list, so the device can be changed while previewing.
+  els.edOutput.replaceChildren(...[...els.output.options].map((o) => o.cloneNode(true)));
+  els.edOutput.value = els.output.value;
 }
 
 function capture(deviceId) {
@@ -650,13 +658,45 @@ function render() {
 // one name, one player that plays them together, one Edit, one Delete. The
 // files stay separate on disk.
 
+let shownTakes = [];
+
 async function refreshTakes() {
   if (editor.isOpen()) return;
   const list = await api.listTakes(settings.folder);
   const takes = groupTakes(list);
+  shownTakes = takes;
+  els.deleteAll.hidden = takes.length === 0;
   els.noTakes.hidden = takes.length > 0;
   els.takeCount.textContent = takes.length ? `(${takes.length})` : "";
   els.takes.replaceChildren(...takes.map(takeItem));
+}
+
+/** Every take in the folder to the Recycle Bin, once you've said yes. One still recording stays. */
+async function deleteAllTakes() {
+  const takes = shownTakes.filter((t) => !t.files.some((f) => f.recording));
+  if (!takes.length) return;
+  const files = takes.flatMap((t) => t.files);
+  els.deleteAllText.textContent =
+    `All ${takes.length} take${takes.length === 1 ? "" : "s"} in this folder (${files.length} file${files.length === 1 ? "" : "s"}) will go to the Recycle Bin. ` +
+    "You can restore them from there.";
+  els.deleteAllConfirm.textContent = `Delete ${takes.length} take${takes.length === 1 ? "" : "s"}`;
+  els.deleteAllDialog.returnValue = "";
+  els.deleteAllDialog.showModal();
+  const answer = await new Promise((resolve) => els.deleteAllDialog.addEventListener("close", () => resolve(els.deleteAllDialog.returnValue), { once: true }));
+  if (answer !== "delete") return;
+  stopTakePlayback();
+  els.deleteAll.disabled = true;
+  let failed = 0;
+  for (const f of files) {
+    try {
+      await api.trashTake(f.path);
+    } catch {
+      failed++;
+    }
+  }
+  els.deleteAll.disabled = false;
+  if (failed) showError(`Couldn't delete ${failed} file${failed === 1 ? "" : "s"}; they may be open in another program.`);
+  await refreshTakes();
 }
 
 function button(label, className, onClick) {
@@ -850,8 +890,19 @@ async function playTake(take, ui, from) {
   const sources = buffers.map((b) => {
     const s = ctx.createBufferSource();
     s.buffer = b;
-    // Separate inputs are mono; play each in both ears so neither sits hard left or right.
-    s.connect(playOut);
+    // Everything plays in the middle. A take of both inputs is one stereo file with Input 1 on the
+    // left and Input 2 on the right, so its channels are added into one, heard in both ears, the
+    // way the editor starts every track centred; separate inputs are mono files already.
+    const center = ctx.createGain();
+    center.channelCount = 1;
+    center.channelCountMode = "explicit";
+    center.channelInterpretation = "discrete";
+    if (b.numberOfChannels > 1) {
+      const split = ctx.createChannelSplitter(b.numberOfChannels);
+      s.connect(split);
+      for (let c = 0; c < b.numberOfChannels; c++) split.connect(center, c);
+    } else s.connect(center);
+    center.connect(playOut);
     if (settings.loop) {
       s.loop = true;
       s.loopStart = 0;
@@ -1021,7 +1072,13 @@ els.playVolume.addEventListener("input", () => {
   if (playOut) playOut.gain.setTargetAtTime(volumeGain(), playCtx.currentTime, 0.02);
   editor.volumeChanged();
 });
+els.deleteAll.addEventListener("click", () => void deleteAllTakes());
+els.edOutput.addEventListener("change", () => {
+  els.output.value = els.edOutput.value;
+  els.output.dispatchEvent(new Event("change"));
+});
 els.output.addEventListener("change", () => {
+  els.edOutput.value = els.output.value;
   settings.outputId = els.output.value;
   save();
   // The next Play goes to the new device.

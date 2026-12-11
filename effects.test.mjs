@@ -4,6 +4,8 @@ import {
   EQ_RANGE,
   PRESETS,
   eqCurve,
+  intervalLabel,
+  pitchShifter,
   activeEffects,
   audible,
   dbToGain,
@@ -61,6 +63,24 @@ describe("effect chain", () => {
         }
       }
     }
+  });
+});
+
+describe("singer-songwriter presets", () => {
+  it("has the Hayd and Ed Sheeran chains for guitar and vocal", () => {
+    for (const key of ["haydguitar", "haydvocal", "edstrum", "edloop", "edvocal", "fingerstyle", "ballad"]) {
+      expect(PRESETS.find((p) => p.key === key), key).toBeTruthy();
+    }
+  });
+
+  it("preset keys are unique", () => {
+    const keys = PRESETS.map((p) => p.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("the new echo and reverb ring on after the audio", () => {
+    expect(tailSeconds([withPreset(defaultFx(), "ballad")])).toBeGreaterThanOrEqual(3);
+    expect(tailSeconds([withPreset(defaultFx(), "haydguitar")])).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -132,5 +152,73 @@ describe("Equalizer", () => {
     const [e] = withPreset(defaultFx(), "bass").effects.filter((x) => x.type === "eq");
     expect(e.gains).toEqual({ bass: 3, mid: -3, high: 2, treble: 0 });
     expect(e.amount).toBe(100);
+  });
+});
+
+describe("Pitch shifting", () => {
+  const rate = 48000;
+  const run = (freqs, ratio, a = 1, seconds = 1) => {
+    const step = pitchShifter(rate);
+    const x = (i) => freqs.reduce((s, f) => s + Math.sin((2 * Math.PI * f * i) / rate), 0) / freqs.length;
+    return Array.from({ length: rate * seconds }, (_, i) => step(x(i), a, ratio));
+  };
+  // The amplitude of frequency `f` (after the first 0.2 s, once it's running), Hann-windowed so a nearby note doesn't spill in.
+  // A full-scale note reads 0.5.
+  const strength = (out, f) => {
+    const skip = rate * 0.2;
+    const n = out.length - skip;
+    let re = 0;
+    let im = 0;
+    for (let j = 0; j < n; j++) {
+      const i = j + skip;
+      const v = out[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * j) / n));
+      re += v * Math.cos((2 * Math.PI * f * i) / rate);
+      im += v * Math.sin((2 * Math.PI * f * i) / rate);
+    }
+    return (2 * Math.hypot(re, im)) / n;
+  };
+
+  it("at 0, or unshifted, passes the sound through untouched", () => {
+    const step = pitchShifter(rate);
+    for (const x of [0.5, -0.25, 0.125]) expect(step(x, 0, 0.5)).toBe(x);
+    for (const x of [0.5, -0.25, 0.125]) expect(step(x, 1, 1)).toBe(x);
+  });
+
+  it("moves a note by any interval, up or down, and leaves none of the original", () => {
+    for (const semitones of [-24, -12, -7, -5, -1, 1, 3, 7, 12, 19, 24]) {
+      for (const f of [110, 220, 330]) {
+        const ratio = Math.pow(2, semitones / 12);
+        const out = run([f], ratio);
+        expect(strength(out, f * ratio), `${f} Hz by ${semitones}`).toBeGreaterThan(0.45);
+        expect(strength(out, f), `${f} Hz by ${semitones}`).toBeLessThan(0.005);
+      }
+    }
+  });
+
+  it("at 50 has both", () => {
+    const out = run([220], 0.5, 0.5);
+    expect(strength(out, 110)).toBeGreaterThan(0.3);
+    expect(strength(out, 220)).toBeGreaterThan(0.3);
+  });
+
+  it("the guitar-to-bass preset starts with an octave down at full", () => {
+    expect(withPreset(defaultFx(), "guitarbass").effects[0]).toMatchObject({ type: "octave", amount: 100 });
+  });
+
+  it("Pitch shift starts at 0, so it does nothing until moved, and stays within two octaves", () => {
+    const fx = withEffect(defaultFx(), "pitch");
+    expect(fx.effects[0]).toMatchObject({ type: "pitch", semitones: 0 });
+    expect(activeEffects(fx)).toEqual([]);
+    fx.effects[0].semitones = -5;
+    expect(activeEffects(fx).map((e) => e.type)).toEqual(["pitch"]);
+  });
+
+  it("names the interval", () => {
+    expect(intervalLabel(0)).toBe("0");
+    expect(intervalLabel(7)).toBe("+7 · 5th");
+    expect(intervalLabel(-3)).toBe("−3 · minor 3rd");
+    expect(intervalLabel(12)).toBe("+12 · octave");
+    expect(intervalLabel(-19)).toBe("−19 · octave + 5th");
+    expect(intervalLabel(24)).toBe("+24 · 2 octaves");
   });
 });
