@@ -25,17 +25,34 @@ audio interface) to WAV files, and does nothing else.
   (it changes what you hear, never what's recorded or exported). Windows'
   volume slider only controls Windows' default device, and an interface
   recording through ASIO may ignore it.
+- A frameless window: no Windows title bar. The app's top bar drags it (and
+  stays at the top as the page scrolls), and Windows' own minimise, maximise
+  and close buttons sit over its right end, so Snap layouts still work.
 
 ## Editor
 
-Edit on a take opens its inputs as waveforms, one lane each, on one timeline
+Edit on a take opens its tracks as waveforms, one lane each, on one timeline
 (a take recorded as separate files opens as one, so both stay in sync).
 
 - Click to place the playhead, drag to select, Shift+click to extend. Scroll to
   move along, Ctrl+scroll (or + and −) to zoom.
 - Space plays, or plays the selection. Loop (L, or the Loop button on any take)
-  starts again from the beginning at the end, or goes round the selection. Delete cuts the selection, C crops to
-  it, S splits at the playhead into parts. Ctrl+Z / Ctrl+Y undo and redo.
+  starts again from the beginning at the end, or goes round the selection.
+- Every track, the recorded inputs too, is a row of clips. Click a clip to
+  pick it; S (Split) splits it at the playhead, or with none picked, every
+  clip the playhead is on. Drag a clip's title bar to move it, along the
+  timeline or onto another track (it snaps to the playhead, the take's start
+  and end, the selection and other clips' edges; hold Alt to place it
+  freely), its left or right edge to trim it, and its top-right corner to
+  loop it more or fewer times. Delete (Delete clip) removes the picked clip,
+  leaving silence; Ctrl+D (Duplicate) puts a copy straight after it. Where a
+  clip starts or ends mid-sound it gets a 4 ms fade so it doesn't click.
+  The song grows when a clip goes past the end, and shrinks back when
+  nothing does.
+- Cut (Delete, with a selection) and Crop (C) work on the whole song, every
+  track, closing the gap. Part (P) marks where the song divides into files on
+  export. Ctrl+Z / Ctrl+Y undo and redo all of it. Arranging the recorded
+  inputs lasts while the editor is open; export to keep it.
 - Add tracks to a take. Record one (pick Input 1 or 2, press Record): the
   take plays from the playhead and the input is recorded in time with it,
   corrected for the output's and the input's latency (ASIO reports its own). Or add
@@ -43,39 +60,47 @@ Edit on a take opens its inputs as waveforms, one lane each, on one timeline
   the playhead; one longer than the take makes the take longer. Added tracks
   are saved next to the take as "<take> - Track N.wav", listed and played
   with it, and can be deleted (to the Recycle Bin).
-- An added track is a clip you can place and loop. Drag its title bar on the
-  timeline to move it (it snaps to the playhead, the take's start and end, the
-  selection and other clips' edges; hold Alt to place it freely), and drag its
-  right edge to loop it more or fewer times. Or set its start in seconds,
-  nudge it 10 ms (Shift: 1 ms), move it to the playhead, type how many times
-  it loops, or Fill to end. The clip (its own audio, start and loop count) is
-  kept in extra chunks inside the track's WAV, so it can be moved again later
+- Under each track, the picked clip (or the track's only clip) can be placed
+  exactly: set its start in seconds, nudge it 10 ms (Shift: 1 ms), move it to
+  the playhead, type how many times it loops, or Fill to end. An added
+  track's clips (their audio, where each sits and how it loops) are kept in
+  extra chunks inside the track's WAV, so they can be moved again later
   while other programs still play the file as heard.
 - Each track has volume, pan (both start in the middle), mute and solo, and
   an Effects accordion: add effects one at a time, each with a wide 0 to 100
-  slider, or start from a preset chain (lead vocal, backing vocals, rap
-  vocal, acoustic and electric guitar, bass, guitar to bass, piano, lo-fi,
-  ambient, big and wide, and singer-songwriter chains: Hayd-style intimate
-  guitar and breathy vocal, Ed Sheeran-style bright strum, loop pedal guitar
-  and doubled vocal, warm fingerstyle, big ballad vocal). The effects:
+  slider, or start from a preset. The presets are for acoustic folk-pop
+  demos, gentle enough to sound like a good mic in a good room:
+  - Vocals: natural lead, close and intimate, dry storyteller, lifted chorus,
+    harmony / backing, group singalong, old-time folk
+  - Guitars: steel-string strum, fingerpicked, bright capo pop strum, wide
+    double-tracked strum, warm nylon, percussive slap, warm bedroom demo,
+    ambient swell
+  - Other instruments: upright piano, banjo / mandolin, fiddle / violin,
+    harmonica, upright / acoustic bass, guitar to bass, foot stomp / kick,
+    shaker / hand percussion
+
+  A preset is level-matched when you choose it: the track's volume is set so
+  it's as loud as before, and the preset changes the sound, not the level.
+  The effects (ones that don't suit an acoustic demo, like distortion or a
+  flanger, are left out of the list):
   - EQ & tone: equalizer (bass 100 Hz, mid 800 Hz, high 3.5 kHz, treble
     10 kHz, each ±12 dB, with its curve drawn as you move them), low cut, high
     cut, clean up mud, acoustic body, warmth, presence, brightness, string
     sparkle, air
   - Dynamics: compressor, parallel compression, limiter, noise gate, de-esser
-  - Drive & color: tape, saturation, overdrive, distortion, bitcrusher, telephone
+  - Drive & color: tape, saturation
   - Pitch: octave down (an octave-lower copy blended in; at 100 only that,
     which with the "guitar to bass" preset makes a guitar track a bass part.
     It runs 15 to 40 ms behind, and is cleanest on single notes; chords
     blur), and pitch shift (any interval, a semitone at a time, up to two
     octaves up or down, with the interval named: "+7 · 5th")
-  - Modulation: chorus, flanger, phaser, vibrato, tremolo, auto-pan
-  - Delay: doubler, slapback, echo, dotted echo, ping-pong, tape echo
-  - Reverb: room, warm chamber, plate, hall, spring, cathedral
+  - Modulation: chorus
+  - Delay: doubler, slapback, echo, dotted echo, tape echo
+  - Reverb: room, warm chamber, plate, hall, spring
 - Export writes new WAVs next to the take, never changing it, as 32-bit float
   unless you pick otherwise: a file per track (each with its own effects; the
   default for inputs recorded separately) or one stereo mix (with pan, mute
-  and solo), and a file per part if you split. A track with no effects comes
+  and solo), and a file per part if you marked parts. A track with no effects comes
   out bit for bit, and so does one whose effects are all at 0. Reverbs and
   echoes ring on past the end. Cuts get a 4 ms fade
   each side so they don't click.
