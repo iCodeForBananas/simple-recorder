@@ -185,3 +185,47 @@ describe("added tracks as clips", () => {
     expect(offset).toBe(2);
   });
 });
+
+import { bakeClips, clipStop, splitClip, splitClipsAt, trimEnd, trimStart, wholeSource } from "./renderer/edit.js";
+
+describe("clips on a track", () => {
+  const src = Float32Array.from([1, 2, 3, 4, 5, 6]);
+
+  it("bakes an untouched clip bit for bit", () => {
+    expect(Array.from(bakeClips([wholeSource(src)], 8, { fadeFrames: 2 }))).toEqual([1, 2, 3, 4, 5, 6, 0, 0]);
+  });
+
+  it("splitting doesn't change what's heard", () => {
+    const whole = Array.from(bakeClips([wholeSource(src, null, 1, 2)], 14, { fadeFrames: 2 }));
+    for (let t = 0; t < 14; t++) {
+      expect(Array.from(bakeClips(splitClipsAt([wholeSource(src, null, 1, 2)], t), 14, { fadeFrames: 2 }))).toEqual(whole);
+    }
+  });
+
+  it("splits a looping clip into whole loops and the loop it's in", () => {
+    const parts = splitClip(wholeSource(src, null, 0, 3), 8);
+    expect(parts.map((p) => [p.from, p.to, p.at, p.repeats])).toEqual([
+      [0, 6, 0, 1],
+      [0, 2, 6, 1],
+      [2, 6, 8, 1],
+      [0, 6, 12, 1],
+    ]);
+  });
+
+  it("moves a piece, fading where it was cut", () => {
+    const [a, b] = splitClip(wholeSource(src), 3);
+    const moved = { ...b, at: 10 };
+    const out = Array.from(bakeClips([a, moved], 14, { fadeFrames: 1 }));
+    // a ends where it was cut: its last frame fades. b begins where it was cut: its first frame fades.
+    expect(out).toEqual([1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 6, 0]);
+  });
+
+  it("trims either end within the audio", () => {
+    const c = wholeSource(src, null, 10);
+    expect(trimStart(c, 12)).toMatchObject({ from: 2, at: 12 });
+    expect(trimStart(c, 5)).toMatchObject({ from: 0, at: 10 });
+    expect(trimEnd(c, 13)).toMatchObject({ to: 3 });
+    expect(trimEnd(c, 30)).toMatchObject({ to: 6 });
+    expect(clipStop(trimEnd(c, 13))).toBe(13);
+  });
+});

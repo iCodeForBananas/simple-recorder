@@ -850,8 +850,19 @@ async function playTake(take, ui, from) {
   const sources = buffers.map((b) => {
     const s = ctx.createBufferSource();
     s.buffer = b;
-    // Separate inputs are mono; play each in both ears so neither sits hard left or right.
-    s.connect(playOut);
+    // Everything plays in the middle. A take of both inputs is one stereo file with Input 1 on the
+    // left and Input 2 on the right, so its channels are added into one, heard in both ears, the
+    // way the editor starts every track centred; separate inputs are mono files already.
+    const center = ctx.createGain();
+    center.channelCount = 1;
+    center.channelCountMode = "explicit";
+    center.channelInterpretation = "discrete";
+    if (b.numberOfChannels > 1) {
+      const split = ctx.createChannelSplitter(b.numberOfChannels);
+      s.connect(split);
+      for (let c = 0; c < b.numberOfChannels; c++) split.connect(center, c);
+    } else s.connect(center);
+    center.connect(playOut);
     if (settings.loop) {
       s.loop = true;
       s.loopStart = 0;

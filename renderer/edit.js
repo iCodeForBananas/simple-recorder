@@ -308,3 +308,105 @@ export function trimSilence(data, floor = 1e-6) {
   while (b > a && Math.abs(data[b - 1]) <= floor) b--;
   return { audio: data.subarray(a, b), offset: a };
 }
+
+// ---------- Clips on a track ----------
+//
+// Every track, a recorded input or an added one, is a list of clips. A clip
+// is a range of some audio (`src`, and `srcR` for the right side of a stereo
+// one): frames [from, to), placed at take frame `at`, played `repeats` times
+// back to back. Splitting, trimming, moving and deleting clips arranges the
+// song; the audio itself is never changed.
+//
+//   { src, srcR, from, to, at, repeats }
+
+export const clipLength = (c) => (c.to - c.from) * c.repeats;
+export const clipStop = (c) => c.at + clipLength(c);
+
+/** A clip of all of `src`, at `at`. */
+export function wholeSource(src, srcR = null, at = 0, repeats = 1) {
+  return { src, srcR, from: 0, to: src.length, at: Math.round(at), repeats: Math.max(1, Math.round(repeats)) };
+}
+
+/** Does clip `b` carry straight on from clip `a`: the same audio, from where `a` left off, where `a` ends? */
+function continues(a, b) {
+  return a.src === b.src && a.repeats === 1 && a.to === b.from && clipStop(a) === b.at;
+}
+
+/**
+ * The track as heard, `frames` long: each clip laid out in order (a later
+ * clip plays over an earlier one where they overlap). Where a clip starts or
+ * ends somewhere other than its audio's own start and end, and doesn't carry
+ * straight on from a neighbour, it fades over `fadeFrames` so it doesn't click.
+ * An untouched clip comes out bit for bit.
+ */
+export function bakeClips(clipList, frames, { right = false, fadeFrames = 0 } = {}) {
+  const out = new Float32Array(frames);
+  for (const c of clipList) {
+    const src = right ? (c.srcR ?? c.src) : c.src;
+    const len = c.to - c.from;
+    if (len <= 0) continue;
+    const piece = src.subarray(c.from, c.to);
+    for (let r = 0; r < c.repeats; r++) {
+      const at = c.at + r * len;
+      if (at >= frames) break;
+      const skip = Math.max(0, -at);
+      const n = Math.min(len, frames - at);
+      if (n > skip) out.set(piece.subarray(skip, n), at + skip);
+    }
+    if (fadeFrames <= 0) continue;
+    const n = Math.min(fadeFrames, Math.floor(len / 2));
+    const fadeIn = c.from > 0 && !clipList.some((o) => o !== c && continues(o, c));
+    const fadeOut = c.to < src.length && !clipList.some((o) => o !== c && continues(c, o));
+    const end = clipStop(c);
+    for (let i = 0; i < n; i++) {
+      const g = i / n;
+      if (fadeIn && c.at + i >= 0 && c.at + i < frames) out[c.at + i] *= g;
+      if (fadeOut && end - 1 - i >= 0 && end - 1 - i < frames) out[end - 1 - i] *= g;
+    }
+  }
+  return out;
+}
+
+/**
+ * Split a clip at take frame `t`: the pieces either side, which play exactly
+ * as the clip did. A looping clip split mid-loop becomes up to four: the
+ * whole loops before, the rest of the loop it's in (in two), and the whole
+ * loops after. Returns [clip] when `t` isn't inside it.
+ */
+export function splitClip(c, t) {
+  t = Math.round(t);
+  if (t <= c.at || t >= clipStop(c)) return [c];
+  const len = c.to - c.from;
+  const k = Math.floor((t - c.at) / len);
+  const within = (t - c.at) % len;
+  const out = [];
+  if (k > 0) out.push({ ...c, repeats: k });
+  if (within > 0) {
+    const loopAt = c.at + k * len;
+    out.push({ ...c, to: c.from + within, at: loopAt, repeats: 1 });
+    out.push({ ...c, from: c.from + within, at: t, repeats: 1 });
+    if (c.repeats - k - 1 > 0) out.push({ ...c, at: loopAt + len, repeats: c.repeats - k - 1 });
+  } else {
+    out.push({ ...c, at: t, repeats: c.repeats - k });
+  }
+  return out;
+}
+
+/** Split every clip that `t` falls inside. */
+export function splitClipsAt(clipList, t) {
+  return clipList.flatMap((c) => splitClip(c, t));
+}
+
+/** Trim a clip's start to take frame `t` (it keeps its place; only where it begins changes). At least `min` frames stay. */
+export function trimStart(c, t, min = 1) {
+  if (c.repeats !== 1) return c;
+  const from = Math.max(0, Math.min(c.to - min, c.from + Math.round(t) - c.at));
+  return { ...c, from, at: c.at + (from - c.from) };
+}
+
+/** Trim a clip's end to take frame `t`, no further than its audio goes. */
+export function trimEnd(c, t, min = 1) {
+  if (c.repeats !== 1) return c;
+  const to = Math.min(c.src.length, Math.max(c.from + min, c.from + Math.round(t) - c.at));
+  return { ...c, to };
+}

@@ -30,7 +30,11 @@ function createWindow() {
     minHeight: 600,
     title: "Simple Recorder",
     backgroundColor: "#171b22",
-    autoHideMenuBar: true,
+    // Frameless: no Windows title bar. The app's own top bar is the handle to
+    // drag the window by, and Windows still draws its minimise, maximise and
+    // close buttons over its right end, so Snap layouts keep working.
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#1f242e", symbolColor: "#8d96a8", height: 40 },
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,

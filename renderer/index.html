@@ -100,9 +100,13 @@
         <button id="ed-play" type="button" class="primary" title="Plays from the playhead, or just the selection (Space)">Play</button>
         <button id="ed-loop" type="button" class="secondary loop" aria-pressed="false">Loop</button>
         <span class="sep"></span>
-        <button id="ed-cut" type="button" class="secondary" title="Removes the selection from the take (Delete)">Cut</button>
-        <button id="ed-crop" type="button" class="secondary" title="Keeps only the selection (C)">Crop</button>
-        <button id="ed-split" type="button" class="secondary" title="Starts a new part at the playhead, exported as its own file (S)">Split</button>
+        <button id="ed-split" type="button" class="secondary" title="Splits the clip you clicked at the playhead, or every clip the playhead is on, into two you can move apart (S)">Split</button>
+        <button id="ed-del-clip" type="button" class="secondary" title="Removes the clip you clicked, leaving silence where it was (Delete)">Delete clip</button>
+        <button id="ed-dup-clip" type="button" class="secondary" title="Puts a copy of the clip you clicked straight after it (Ctrl+D)">Duplicate</button>
+        <span class="sep"></span>
+        <button id="ed-cut" type="button" class="secondary" title="Removes the selection from the whole song, every track, closing the gap (Delete)">Cut</button>
+        <button id="ed-crop" type="button" class="secondary" title="Keeps only the selection, on every track (C)">Crop</button>
+        <button id="ed-part" type="button" class="secondary" title="Starts a new part at the playhead: the song exports as a file per part (P)">Part</button>
         <span class="sep"></span>
         <button id="ed-undo" type="button" class="secondary" title="Undoes the last cut, crop or split (Ctrl+Z)">Undo</button>
         <button id="ed-redo" type="button" class="secondary" title="Redoes what was undone (Ctrl+Y)">Redo</button>
@@ -116,7 +120,7 @@
         <div id="ed-scroller" class="scroller">
           <div id="ed-spacer" class="spacer"></div>
           <div id="ed-stage" class="stage">
-            <canvas id="ed-canvas" title="Click to place the playhead, drag to select. The blue line under the waveforms is loudness"></canvas>
+            <canvas id="ed-canvas" title="Click a clip to pick it and place the playhead, drag to select. Drag a clip by its bar to move it (onto another track too), its edges to trim, its top-right corner to loop. The blue line under the waveforms is loudness"></canvas>
           </div>
         </div>
       </div>
@@ -127,7 +131,7 @@
         <span title="How long the take is, after edits">Length <b id="ed-len">0:00.000</b></span>
         <span id="ed-parts" title="The take splits into this many parts on export"></span>
         <span class="grow"></span>
-        <span class="hint keys" title="Keyboard shortcuts in the editor"><kbd>Space</kbd> play <kbd>Del</kbd> cut <kbd>C</kbd> crop <kbd>S</kbd> split <kbd>L</kbd> loop <kbd>Ctrl</kbd>+scroll zoom</span>
+        <span class="hint keys" title="Keyboard shortcuts in the editor"><kbd>Space</kbd> play <kbd>S</kbd> split <kbd>Del</kbd> delete clip or cut <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate <kbd>P</kbd> part <kbd>L</kbd> loop <kbd>Ctrl</kbd>+scroll zoom</span>
       </div>
 
       <div class="editor-cols">

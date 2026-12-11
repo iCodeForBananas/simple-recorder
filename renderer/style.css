@@ -224,13 +224,26 @@ kbd {
 
 /* ---------- App bar ---------- */
 
+/* The window has no title bar: this bar is what drags it, stays at the top
+   when the page scrolls, and leaves room on the right for Windows' minimise,
+   maximise and close buttons (drawn by Windows, 40px tall, in --panel). */
 .appbar {
   display: flex;
   align-items: center;
   gap: 24px;
-  padding: 14px 24px;
+  min-height: 40px;
+  padding: 14px 156px 14px 24px; /* Windows' three buttons are about 138px wide */
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(var(--panel), var(--bg));
+  background: var(--panel);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.appbar :is(button, select, input, label, a, [tabindex]) {
+  -webkit-app-region: no-drag;
 }
 
 .brand {
@@ -1443,6 +1456,31 @@ h2[data-pop]::after {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
 }
 
+/* Pitch shift: a wider readout for the interval, and a centre-zero fill like the Equalizer's. */
+.fx-row.pitch-row {
+  grid-template-columns: 120px 1fr 150px 28px;
+}
+
+.pitch-value {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-row.pitch-row input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--raised) var(--from, 50%),
+    var(--accent) var(--from, 50%),
+    var(--accent) var(--to, 50%),
+    var(--raised) var(--to, 50%)
+  );
+}
+
 .eq-row.off .eq-curve {
   opacity: 0.6;
+}
+
+/* A track's placement row: the picked clip's controls, laid out in the row itself. */
+.place-controls {
+  display: contents;
 }
