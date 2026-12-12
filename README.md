@@ -12,6 +12,8 @@ audio interface) to WAV files, and does nothing else.
   @breezystack/lamejs, LGPL-3.0).
 - Writes straight to `Music\Recordings` (changeable) while it records, so a
   take of any length uses no memory, and a crash keeps what was recorded.
+- Each take's name starts with a random funny animal name (WobblyYak, SoggyOtter), one no
+  other take in the folder has, so takes are easy to tell apart.
 - Takes are listed with a player, rename, Edit, Show in folder, and Delete (to
   the Recycle Bin), plus Delete all in the header, after a confirmation. Inputs recorded as separate files are listed as one take:
   one name, one player that plays them together in sync, one Edit, one
