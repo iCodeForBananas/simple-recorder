@@ -29,6 +29,7 @@ function createWindow() {
     minWidth: 760,
     minHeight: 600,
     title: "Simple Recorder",
+    icon: path.join(__dirname, "assets", "icon.png"),
     backgroundColor: "#171b22",
     autoHideMenuBar: true,
     webPreferences: {
