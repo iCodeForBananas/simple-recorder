@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Record the two inputs of a Focusrite Scarlett 2i2 (or any audio interface) to WAV files.",
   "private": true,
+  "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

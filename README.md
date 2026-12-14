@@ -1,3 +1,7 @@
+<p align="center"><img src="assets/banner.png" alt="Simple Recorder" width="100%"></p>
+
+<p align="center"><a href="https://github.com/iCodeForBananas/simple-recorder/releases/latest"><img src="assets/download.png" alt="Download for Windows" width="340"></a></p>
+
 # Simple Recorder
 
 A Windows app that records the two inputs of a Focusrite Scarlett 2i2 (or any
@@ -159,3 +163,9 @@ the interface set to (Sound settings, or Focusrite Control).
 Playback devices can stop answering (a Bluetooth speaker asleep or
 reconnected under a new id); switching to one gives up after 2 seconds and
 plays on the system default instead (`renderer/output.js`).
+
+## License
+
+MIT: see [LICENSE](LICENSE). The pieces it bundles keep their own licenses: the
+MP3 encoder (@breezystack/lamejs) is LGPL-3.0, and native/portaudio-asio.dll is
+PortAudio (MIT) with ASIO support (see Windows audio above).

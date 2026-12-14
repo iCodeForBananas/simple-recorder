@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 64" width="340" height="64">
+  <!-- README download button. Rendered to download.png at 2x. -->
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f76a63"/>
+      <stop offset="1" stop-color="#d8413b"/>
+    </linearGradient>
+  </defs>
+  <rect width="340" height="64" rx="14" fill="url(#b)"/>
+  <rect x="0.75" y="0.75" width="338.5" height="62.5" rx="13.25" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="1.5"/>
+  <g transform="translate(28 18)" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 2v18M6 13l8 8 8-8M3 27h22"/>
+  </g>
+  <text x="70" y="41" font-family="Segoe UI Variable Display, Segoe UI, system-ui, sans-serif" font-weight="700" font-size="22" fill="#ffffff">Download for Windows</text>
+</svg>
