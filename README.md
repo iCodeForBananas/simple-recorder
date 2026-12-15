@@ -1,3 +1,7 @@
+<p align="center"><img src="assets/banner.png" alt="Simple Recorder" width="100%"></p>
+
+<p align="center"><a href="https://github.com/iCodeForBananas/simple-recorder/releases/latest"><img src="assets/download.png" alt="Download for Windows" width="340"></a></p>
+
 # Simple Recorder
 
 A Windows app that records the two inputs of a Focusrite Scarlett 2i2 (or any
@@ -12,6 +16,8 @@ audio interface) to WAV files, and does nothing else.
   @breezystack/lamejs, LGPL-3.0).
 - Writes straight to `Music\Recordings` (changeable) while it records, so a
   take of any length uses no memory, and a crash keeps what was recorded.
+- Each take's name starts with a random funny animal name (WobblyYak, SoggyOtter), one no
+  other take in the folder has, so takes are easy to tell apart.
 - Takes are listed with a player, rename, Edit, Show in folder, and Delete (to
   the Recycle Bin), plus Delete all in the header, after a confirmation. Inputs recorded as separate files are listed as one take:
   one name, one player that plays them together in sync, one Edit, one
@@ -165,3 +171,9 @@ the interface set to (Sound settings, or Focusrite Control).
 Playback devices can stop answering (a Bluetooth speaker asleep or
 reconnected under a new id); switching to one gives up after 2 seconds and
 plays on the system default instead (`renderer/output.js`).
+
+## License
+
+MIT: see [LICENSE](LICENSE). The pieces it bundles keep their own licenses: the
+MP3 encoder (@breezystack/lamejs) is LGPL-3.0, and native/portaudio-asio.dll is
+PortAudio (MIT) with ASIO support (see Windows audio above).

@@ -6,6 +6,7 @@
 // float samples in blocks; each block is encoded here and streamed to disk by
 // the main process, so a take of any length costs no memory.
 
+import { funnyName, nameOf } from "./names.js";
 import { BIT_DEPTHS, decodeWav, encodeFrames, formatDuration, meterPosition, readWavInfo, safeFileName, timestamp, wavHeader } from "./wav.js";
 import { groupTakes, renamedFiles } from "./takes.js";
 import { loopPosition } from "./edit.js";
@@ -494,7 +495,9 @@ async function startRecording() {
       ? [{ suffix: "", channels: [0, 1] }]
       : [0, 1].filter((c) => settings.armed[c]).map((c) => ({ suffix: both ? `Input ${c + 1}` : "", channels: [c] }));
 
-  const baseName = `${safeFileName(settings.name)} ${timestamp(new Date())}`;
+  // A funny animal name first, so takes are easy to tell apart: "WobblyYak Recording 2026-12-12 20-45-03".
+  const animal = funnyName(shownTakes.map((t) => nameOf(t.base)).filter(Boolean));
+  const baseName = `${animal} ${safeFileName(settings.name)} ${timestamp(new Date())}`;
   let opened;
   try {
     opened = await api.startTake({

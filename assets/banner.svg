@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400">
+  <!-- README banner. Rendered to banner.png at 2x. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#232934"/>
+      <stop offset="1" stop-color="#12151b"/>
+    </linearGradient>
+    <linearGradient id="wavefade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4fd08c" stop-opacity="0.75"/>
+      <stop offset="0.7" stop-color="#4fd08c" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#4fd08c" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="400" rx="28" fill="url(#bg)"/>
+  <rect x="0.75" y="0.75" width="1278.5" height="398.5" rx="27.25" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5"/>
+  <g fill="url(#wavefade)"><rect x="320" y="343.4" width="6" height="17.1" rx="3"/><rect x="332" y="338.8" width="6" height="26.3" rx="3"/><rect x="344" y="336.1" width="6" height="31.9" rx="3"/><rect x="356" y="335.7" width="6" height="32.6" rx="3"/><rect x="368" y="337.4" width="6" height="29.1" rx="3"/><rect x="380" y="340.2" width="6" height="23.6" rx="3"/><rect x="392" y="342.6" width="6" height="18.9" rx="3"/><rect x="404" y="343.6" width="6" height="16.8" rx="3"/><rect x="416" y="343.2" width="6" height="17.7" rx="3"/><rect x="428" y="341.8" width="6" height="20.3" rx="3"/><rect x="440" y="340.6" width="6" height="22.8" rx="3"/><rect x="452" y="340.4" width="6" height="23.3" rx="3"/><rect x="464" y="341.3" width="6" height="21.5" rx="3"/><rect x="476" y="342.7" width="6" height="18.6" rx="3"/><rect x="488" y="343.7" width="6" height="16.6" rx="3"/><rect x="500" y="343.3" width="6" height="17.5" rx="3"/><rect x="512" y="341.1" width="6" height="21.8" rx="3"/><rect x="524" y="337.7" width="6" height="28.5" rx="3"/><rect x="536" y="334.5" width="6" height="35.0" rx="3"/><rect x="548" y="332.7" width="6" height="38.7" rx="3"/><rect x="560" y="333.1" width="6" height="37.7" rx="3"/><rect x="572" y="335.9" width="6" height="32.1" rx="3"/><rect x="584" y="340.2" width="6" height="23.7" rx="3"/><rect x="596" y="344.6" width="6" height="14.8" rx="3"/><rect x="608" y="348.2" width="6" height="7.7" rx="3"/><rect x="620" y="347.5" width="6" height="8.9" rx="3"/><rect x="632" y="346.1" width="6" height="11.8" rx="3"/><rect x="644" y="344.6" width="6" height="14.7" rx="3"/><rect x="656" y="342.3" width="6" height="19.3" rx="3"/><rect x="668" y="338.9" width="6" height="26.2" rx="3"/><rect x="680" y="335.0" width="6" height="34.1" rx="3"/><rect x="692" y="331.6" width="6" height="40.7" rx="3"/><rect x="704" y="330.1" width="6" height="43.9" rx="3"/><rect x="716" y="330.9" width="6" height="42.2" rx="3"/><rect x="728" y="333.9" width="6" height="36.2" rx="3"/><rect x="740" y="337.9" width="6" height="28.2" rx="3"/><rect x="752" y="341.6" width="6" height="20.8" rx="3"/><rect x="764" y="343.8" width="6" height="16.4" rx="3"/><rect x="776" y="344.2" width="6" height="15.7" rx="3"/><rect x="788" y="343.2" width="6" height="17.5" rx="3"/><rect x="800" y="342.1" width="6" height="19.8" rx="3"/><rect x="812" y="341.7" width="6" height="20.6" rx="3"/><rect x="824" y="342.4" width="6" height="19.1" rx="3"/><rect x="836" y="344.0" width="6" height="15.9" rx="3"/><rect x="848" y="345.5" width="6" height="13.0" rx="3"/><rect x="860" y="345.9" width="6" height="12.1" rx="3"/><rect x="872" y="344.9" width="6" height="14.2" rx="3"/><rect x="884" y="342.7" width="6" height="18.6" rx="3"/><rect x="896" y="340.6" width="6" height="22.9" rx="3"/><rect x="908" y="339.7" width="6" height="24.6" rx="3"/><rect x="920" y="341.1" width="6" height="21.9" rx="3"/><rect x="932" y="344.7" width="6" height="14.6" rx="3"/><rect x="944" y="348.2" width="6" height="7.6" rx="3"/><rect x="956" y="343.0" width="6" height="17.9" rx="3"/><rect x="968" y="339.0" width="6" height="26.0" rx="3"/><rect x="980" y="336.7" width="6" height="30.7" rx="3"/><rect x="992" y="335.8" width="6" height="32.4" rx="3"/><rect x="1004" y="335.5" width="6" height="32.9" rx="3"/><rect x="1016" y="334.9" width="6" height="34.1" rx="3"/><rect x="1028" y="333.5" width="6" height="37.0" rx="3"/><rect x="1040" y="331.6" width="6" height="40.9" rx="3"/><rect x="1052" y="330.1" width="6" height="43.9" rx="3"/><rect x="1064" y="330.1" width="6" height="43.8" rx="3"/><rect x="1076" y="332.3" width="6" height="39.5" rx="3"/><rect x="1088" y="336.4" width="6" height="31.2" rx="3"/><rect x="1100" y="341.5" width="6" height="21.0" rx="3"/><rect x="1112" y="346.2" width="6" height="11.7" rx="3"/><rect x="1124" y="348.9" width="6" height="6.3" rx="3"/><rect x="1136" y="348.0" width="6" height="8.0" rx="3"/><rect x="1148" y="348.8" width="6" height="6.4" rx="3"/><rect x="1160" y="347.8" width="6" height="8.4" rx="3"/><rect x="1172" y="346.9" width="6" height="10.1" rx="3"/><rect x="1184" y="347.3" width="6" height="9.4" rx="3"/><rect x="1196" y="348.8" width="6" height="6.5" rx="3"/><rect x="1208" y="347.5" width="6" height="9.0" rx="3"/><rect x="1220" y="346.5" width="6" height="11.0" rx="3"/></g>
+  <svg x="64" y="64" width="224" height="224" viewBox="0 0 1024 1024">
+  <!-- Simple Recorder: the record button on the app's slate, with a waveform across it.
+       Sizes under 48 px drop the waveform, glow and ring and enlarge the button (see .small in the render). -->
+  <defs>
+    <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f3644"/>
+      <stop offset="1" stop-color="#151920"/>
+    </linearGradient>
+    <radialGradient id="red" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#ff8a7a"/>
+      <stop offset="0.45" stop-color="#f2544e"/>
+      <stop offset="1" stop-color="#b8302d"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.6" stop-color="#f2544e" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#f2544e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="208" fill="url(#slate)"/>
+  <rect x="49.5" y="49.5" width="925" height="925" rx="206.5" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="3"/>
+  <circle class="glow" cx="512" cy="512" r="380" fill="url(#glow)"/>
+  <circle class="ring" cx="512" cy="512" r="292" fill="none" stroke="#f2544e" stroke-opacity="0.35" stroke-width="18"/>
+  <circle class="button" cx="512" cy="512" r="248" fill="url(#red)"/>
+  <g class="wave" fill="#fff4f2" fill-opacity="0.95">
+    <rect x="337" y="462" width="34" height="100" rx="17"/>
+    <rect x="397" y="402" width="34" height="220" rx="17"/>
+    <rect x="457" y="347" width="34" height="330" rx="17"/>
+    <rect x="517" y="422" width="34" height="180" rx="17"/>
+    <rect x="577" y="372" width="34" height="280" rx="17"/>
+    <rect x="637" y="447" width="34" height="130" rx="17"/>
+  </g>
+</svg>
+  <text x="320" y="170" font-family="Segoe UI Variable Display, Segoe UI, system-ui, sans-serif" font-weight="700" font-size="76" fill="#e7eaf0" letter-spacing="-1">Simple Recorder</text>
+  <text x="324" y="224" font-family="Segoe UI Variable Text, Segoe UI, system-ui, sans-serif" font-size="30" fill="#8d96a8">Record your audio interface to WAV. Nothing else in the way.</text>
+  <text x="324" y="272" font-family="Segoe UI Variable Text, Segoe UI, system-ui, sans-serif" font-size="22" fill="#636c7d">Windows · ASIO · Focusrite Scarlett · Free and open source</text>
+</svg>

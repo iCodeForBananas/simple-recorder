@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Record the two inputs of a Focusrite Scarlett 2i2 (or any audio interface) to WAV files.",
   "private": true,
+  "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -20,7 +21,8 @@
       "asio-worker.js",
       "mp3-worker.mjs",
       "native/**",
-      "renderer/**"
+      "renderer/**",
+      "assets/icon.png"
     ],
     "asarUnpack": [
       "portaudio.js",
@@ -34,6 +36,7 @@
       "output": "dist"
     },
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         "nsis",
         "portable"
@@ -44,7 +47,9 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Simple Recorder"
+      "shortcutName": "Simple Recorder",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
     },
     "portable": {
       "artifactName": "Simple-Recorder-portable-${version}.exe"
