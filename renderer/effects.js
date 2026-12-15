@@ -137,6 +137,18 @@ export function defaultFx(pan = 0) {
   return { volumeDb: 0, pan, mute: false, solo: false, effects: [] };
 }
 
+/** A track's settings read back from a project file: checked, clamped, its effects given fresh ids. Unknown effects are dropped. */
+export function reviveFx(saved) {
+  const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : d);
+  const effects = [];
+  for (const e of Array.isArray(saved?.effects) ? saved.effects : []) {
+    if (!e || !EFFECTS[e.type]) continue;
+    if (e.type === "eq") effects.push({ ...effect("eq", e.gains ?? {}), amount: num(e.amount, 0, 100, 100) });
+    else effects.push(effect(e.type, num(e.amount, 0, 100, 50)));
+  }
+  return { volumeDb: num(saved?.volumeDb, -24, 12, 0), pan: num(saved?.pan, -1, 1, 0), mute: Boolean(saved?.mute), solo: Boolean(saved?.solo), effects };
+}
+
 /** Every track starts with nothing applied, panned to the middle, however it was recorded. */
 export function defaultFxFor(laneCount) {
   return Array.from({ length: laneCount }, () => defaultFx(0));
@@ -1065,6 +1077,13 @@ function trackChain(ctx, input, out, fx, { full, pan }) {
 /** The master bus with nothing on it. `ceiling` is where the limiter holds peaks, in dB. */
 export function defaultMaster() {
   return { gainDb: 0, limiter: false, ceiling: -1 };
+}
+
+/** The master bus read back from a project file. */
+export function reviveMaster(saved) {
+  const d = defaultMaster();
+  const num = (v, lo, hi, x) => (Number.isFinite(Number(v)) && v !== null ? Math.max(lo, Math.min(hi, Number(v))) : x);
+  return { gainDb: num(saved?.gainDb, -24, 24, d.gainDb), limiter: Boolean(saved?.limiter), ceiling: num(saved?.ceiling, -12, 0, d.ceiling) };
 }
 
 /**
