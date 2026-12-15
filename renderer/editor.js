@@ -31,7 +31,7 @@ import { EFFECTS, EQ, EQ_RANGE, PITCH_RANGE, PRESETS, activeEffects, intervalLab
 import { TARGETS, limit, measure, serviceAdjustment } from "./loudness.js";
 import { routeContext } from "./output.js";
 import { refreshTip } from "./tips.js";
-import { restoreProject, serializeProject } from "./project.js";
+import { HISTORY, restoreProject, serializeProject, validSegs } from "./project.js";
 
 const RULER = 24;
 const LOUD_H = 96; // the loudness lane under the waveforms
@@ -157,7 +157,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     const decoded = [];
     for (const f of files) {
       const bytes = await api.readFile(f.path);
-      decoded.push({ ...f, bytes, audio: await decodeAny(bytes, f.name) });
+      // An added track comes in at the take's rate (one recorded through another interface may differ).
+      const want = f.role?.kind === "track" ? decoded[0]?.audio.sampleRate : undefined;
+      decoded.push({ ...f, bytes, audio: await decodeAny(bytes, f.name, want) });
     }
     const rate = decoded[0].audio.sampleRate;
     if (decoded.some((d) => d.audio.sampleRate !== rate)) throw new Error("These files have different sample rates");
@@ -190,10 +192,32 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     const restoredSegs = new Set();
     if (project) {
       lanes.forEach((lane, i) => {
+        // A track that was recording when the app stopped: put it about where the recording started.
+        if (lane.raw && project.recording?.label === lane.label) {
+          lane.segs = lane.segs.map((g) => ({ ...g, at: g.at + project.recording.at }));
+          restoredSegs.add(lane);
+        }
         if (lane.path || !project.segs[i]) return;
         lane.segs = withIds(project.segs[i]);
         restoredSegs.add(lane);
       });
+    }
+    // Tracks the history keeps aside, so undo can put them back.
+    held = new Map();
+    for (const st of [...(project?.undo ?? []), ...(project?.redo ?? [])]) {
+      for (const t of st.tracks ?? []) {
+        if (!t.held || held.has(t.held)) continue;
+        try {
+          const bytes = await api.readHeld(folder, t.held);
+          const a = await decodeAny(bytes, "held.wav");
+          if (a.sampleRate !== rate) continue;
+          const lane = trackFromFile(t.label, null, a.channels[0], a.channels[1] ?? null, bytes, "held.wav", frames);
+          lane.held = t.held;
+          held.set(t.held, lane);
+        } catch {
+          // Gone: the history stops short of the step that needs it.
+        }
+      }
     }
 
     const roles = files.map((f) => f.role ?? { kind: "main", n: 0 });
@@ -205,7 +229,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       fromSeparateFiles: roles.some((r) => r.kind !== "main"),
       fx: defaultFxFor(lanes.length),
       master: defaultMaster(),
-      nextTrack: Math.max(2, ...roles.map((r) => r.n)) + 1,
+      // Never a number a track in the history already has.
+      nextTrack: Math.max(Math.max(2, ...roles.map((r) => r.n)) + 1, project?.nextTrack ?? 0, ...[...held.values()].map((l) => Number(l.label.replace(/\D/g, "")) + 1 || 0)),
       // How long the recording itself is, before any added track made the take longer: what "Fill to end" fills to.
       takeFrames: Math.max(0, ...decoded.filter((d) => d.role?.kind !== "track").flatMap((d) => d.audio.channels.map((c) => c.length))) || frames,
     };
@@ -228,18 +253,48 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       doc.master = project.master;
       if (project.clips) {
         const byLabel = new Map(doc.lanes.map((l) => [l.label, l]));
-        const step = (st) => ({
-          clips: st.clips,
-          segs: new Map(Object.entries(st.segs).filter(([k]) => byLabel.has(k)).map(([k, g]) => [byLabel.get(k), withIds(g)])),
-        });
+        const current = new Map(doc.lanes.map((l, i) => [l, doc.fx[i]]));
+        // A saved step back as it was in memory, or null if it can't be.
+        const step = (st) => {
+          if (!st.tracks) {
+            // From before steps kept the whole mix: only the cuts and segments change.
+            const segs = new Map(doc.lanes.map((l) => [l, l.segs]));
+            for (const { label, segs: g } of st.segs) if (byLabel.has(label)) segs.set(byLabel.get(label), withIds(g));
+            return { clips: st.clips, lanes: [...doc.lanes], segs, fx: new Map([...current].map(([l, f]) => [l, structuredClone(f)])), master: { ...doc.master } };
+          }
+          const out = { clips: st.clips, lanes: [], segs: new Map(), fx: new Map(), master: st.master };
+          for (const t of st.tracks) {
+            const lane = t.held ? held.get(t.held) : byLabel.get(t.label);
+            if (!lane || (t.held && !validSegs(t.segs, lane.src.l.length))) return null;
+            out.lanes.push(lane);
+            out.segs.set(lane, withIds(t.segs));
+            out.fx.set(lane, t.fx);
+          }
+          // The recorded inputs are always there.
+          if (doc.lanes.some((l) => !l.path && !out.lanes.includes(l))) return null;
+          return out;
+        };
+        const steps = (list) => {
+          const out = [];
+          for (let k = list.length - 1; k >= 0; k--) {
+            const st = step(list[k]);
+            if (!st) break;
+            out.unshift(st);
+          }
+          return out;
+        };
         clips = project.clips;
-        undoStack = project.undo.map(step);
-        redoStack = project.redo.map(step);
+        undoStack = steps(project.undo);
+        redoStack = steps(project.redo);
         playhead = project.playhead;
         selection = project.selection;
       }
     }
     effectsClosed.clear();
+    commitShadow();
+    lastChange = null;
+    // A track recovered from a crash gets its clip saved inside it.
+    for (const lane of restoredSegs) if (lane.raw && lane.path) saveTrack(lane);
 
     // Export at the highest quality there is: 32-bit float keeps every bit the
     // interface captured, and nothing the edit does can clip it.
@@ -276,14 +331,17 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   let saveTimer = 0;
 
   function projectText() {
-    // Undo steps hold lanes; the file names them.
-    const step = (st) => ({ clips: st.clips, segs: Object.fromEntries([...st.segs].filter(([l]) => doc.lanes.includes(l)).map(([l, g]) => [l.label, g])) });
+    // Steps hold lanes; the file names them, and a track that's away by its place in the history folder.
+    const step = (st) => ({
+      clips: st.clips,
+      master: st.master,
+      tracks: st.lanes.map((l) => ({ label: l.label, held: doc.lanes.includes(l) ? null : l.held, segs: st.segs.get(l) ?? l.segs, fx: st.fx.get(l) ?? defaultFx() })),
+    });
     return serializeProject({
       rate: doc.rate,
       frames: doc.lanes[0]?.data.length ?? 0,
-      labels: doc.lanes.map((l) => l.label),
-      segs: doc.lanes.map((l) => l.segs),
-      fx: doc.fx,
+      nextTrack: doc.nextTrack,
+      tracks: doc.lanes.map((l, i) => ({ label: l.label, segs: l.segs, fx: doc.fx[i] })),
       master: doc.master,
       clips,
       undo: undoStack.map(step),
@@ -293,7 +351,22 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       spp,
       scroll: els.scroller.scrollLeft,
       exportAs: { name: els.name.value, separate: els.separate.checked, bits: els.bits.value },
+      recording: overdub ? { label: `Track ${overdub.n}`, at: overdub.at } : null,
     });
+  }
+
+  /** Tracks in the history folder no step can bring back any more go to the Recycle Bin. */
+  function pruneHeld() {
+    const wanted = new Set();
+    for (const st of [...undoStack, ...redoStack]) for (const l of st.lanes) if (!doc.lanes.includes(l) && l.held) wanted.add(l.held);
+    for (const [id, lane] of held) {
+      if (wanted.has(id) && lane.held === id) continue;
+      held.delete(id);
+      if (lane.held === id) {
+        const folder = doc.folder;
+        fileOp(() => api.dropHeld(folder, id));
+      }
+    }
   }
 
   /** Something may have changed: save the project shortly, if it did. */
@@ -306,6 +379,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       if (playing) return saveSoon();
       const text = projectText();
       if (text === savedText) return;
+      pruneHeld();
       const { folder, base } = doc;
       const was = savedText;
       savedText = text;
@@ -325,10 +399,11 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       // A track moved a moment ago is saved too.
       clearTimeout(timer);
       saveTimers.delete(lane);
-      if (lane.path && doc.lanes.includes(lane)) void api.overwriteTrack(lane.path, trackBytes(lane)).catch(() => {});
+      if (lane.path && !lane.held && doc.lanes.includes(lane)) void api.overwriteTrack(lane.path, trackBytes(lane)).catch(() => {});
     }
     const text = projectText();
     if (text === savedText) return;
+    pruneHeld();
     try {
       api.writeProjectSync(doc.folder, doc.base, text);
       savedText = text;
@@ -413,7 +488,10 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     }
     const { audio, offset } = trimSilence(data);
     const right = dataR ? dataR.slice(offset, offset + audio.length) : null;
-    return makeTrackLane({ label, path, loop: audio.slice(), loopR: right, segs: [{ at: offset }] }, frames);
+    const lane = makeTrackLane({ label, path, loop: audio.slice(), loopR: right, segs: [{ at: offset }] }, frames);
+    // Placed by guesswork: a track recorded right up to a crash, or one written by another program.
+    lane.raw = true;
+    return lane;
   }
 
   /** The bytes of a track's file: what's heard, plus the clip, so other programs still play it. */
@@ -457,9 +535,55 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       lane,
       setTimeout(() => {
         saveTimers.delete(lane);
-        if (lane.path) void api.overwriteTrack(lane.path, trackBytes(lane)).catch((err) => showError(`Couldn't save ${lane.label}: ${err?.message ?? err}`));
+        fileOp(async () => {
+          if (lane.path && !lane.held) await api.overwriteTrack(lane.path, trackBytes(lane));
+        }, `Couldn't save ${lane.label}`);
       }, 400),
     );
+  }
+
+  /**
+   * Track files are written and moved one at a time, in order, so a track
+   * put away and brought back by quick undos and redos ends up where it should.
+   */
+  let fileQueue = Promise.resolve();
+  function fileOp(fn, failure = "Couldn't save a track") {
+    fileQueue = fileQueue.then(fn).catch((err) => showError(`${failure}: ${err?.message ?? err}`));
+    return fileQueue;
+  }
+
+  /** Tracks in the history folder, by id: { id → lane }. */
+  let held = new Map();
+
+  /** A track leaves the take but stays in the history: its file goes to the history folder. */
+  function holdLane(lane) {
+    if (!lane.path || lane.held) return;
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    lane.held = id;
+    held.set(id, lane);
+    const pending = saveTimers.has(lane);
+    clearTimeout(saveTimers.get(lane));
+    saveTimers.delete(lane);
+    const { folder } = doc;
+    const from = lane.path;
+    fileOp(async () => {
+      if (pending) await api.overwriteTrack(from, trackBytes(lane));
+      await api.holdTrack(folder, from, id);
+    }, `Couldn't put ${lane.label} aside`);
+  }
+
+  /** A track comes back: its file returns next to the take, under its name. */
+  function unholdLane(lane) {
+    const id = lane.held;
+    if (!id) return;
+    lane.held = null;
+    held.delete(id);
+    const { folder, base } = doc;
+    // Where it's going, until the move says where it went.
+    lane.path = `${folder}${folder.includes("\\") ? "\\" : "/"}${base} - ${lane.label}.wav`;
+    fileOp(async () => {
+      lane.path = await api.unholdTrack(folder, id, `${base} - ${lane.label}`);
+    }, `Couldn't bring back ${lane.label}`);
   }
 
   /** A lane's segments changed: hear, measure, show and save it. */
@@ -581,29 +705,87 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   // ---------- Edits ----------
 
-  /** Everything undo puts back: the take's edits and every lane's segments. */
+  // ---------- History ----------
+  //
+  // Every change is a step that can be undone, up to HISTORY of them, and
+  // they're saved with the project, so undo still works after the app is
+  // closed. A step is the whole edit as it was: the cuts, which tracks there
+  // are, each one's segments and mixer settings, and the master.
+  //
+  // The mixer changes its settings in place and says so afterwards, so
+  // `shadow` keeps a copy of them as they were before: that copy is what a
+  // step records. Dragging one slider, or typing in one box, is one step.
+
+  let shadow = null; // { fx: Map(lane → fx), master }
+  let lastChange = null; // { el, at }: the control that made the last step, to fold a drag into it
+
+  function commitShadow() {
+    shadow = { fx: new Map(doc.lanes.map((l, i) => [l, structuredClone(doc.fx[i])])), master: { ...doc.master } };
+  }
+
+  /** Everything undo puts back. */
   function snapshot() {
-    return { clips, segs: new Map(doc.lanes.map((l) => [l, l.segs])) };
+    return {
+      clips,
+      lanes: [...doc.lanes],
+      segs: new Map(doc.lanes.map((l) => [l, l.segs])),
+      fx: new Map(doc.lanes.map((l, i) => [l, shadow?.fx.get(l) ?? structuredClone(doc.fx[i])])),
+      master: shadow?.master ?? { ...doc.master },
+    };
+  }
+
+  /** Keep a step, dropping the oldest past HISTORY; a new change ends what redo had. */
+  function remember(step) {
+    undoStack.push(step);
+    if (undoStack.length > HISTORY) undoStack.splice(0, undoStack.length - HISTORY);
+    redoStack = [];
+    lastChange = null;
   }
 
   function pushUndo() {
-    undoStack.push(snapshot());
-    redoStack = [];
+    remember(snapshot());
+  }
+
+  /**
+   * A mixer or master setting just changed. Make it a step, unless it's the
+   * same slider or box as the last change, moments ago: then it's the same step.
+   */
+  function noteChange({ merge = true } = {}) {
+    if (!doc) return;
+    const el = document.activeElement;
+    const now = performance.now();
+    const same =
+      merge && lastChange && el && lastChange.el === el && el instanceof HTMLInputElement && ["range", "number", "text"].includes(el.type) && now - lastChange.at < 1500;
+    if (!same) pushUndo();
+    commitShadow();
+    lastChange = merge ? { el, at: now } : null;
   }
 
   function restore(s) {
-    for (const [lane, segs] of s.segs) {
-      const i = doc.lanes.indexOf(lane);
-      if (i < 0 || lane.segs === segs) continue;
-      lane.segs = segs;
-      rebake(lane);
-      saveTrack(lane);
-      showPlacement(i);
+    const then = new Set(s.lanes);
+    for (const l of doc.lanes) if (!then.has(l)) holdLane(l);
+    for (const l of s.lanes) if (!doc.lanes.includes(l)) unholdLane(l);
+    doc.lanes = [...s.lanes];
+    doc.fx = doc.lanes.map((l) => structuredClone(s.fx.get(l) ?? defaultFx()));
+    doc.master = { ...s.master };
+    const frames = Math.max(...doc.lanes.map((l) => l.data.length));
+    for (const lane of doc.lanes) {
+      const segs = s.segs.get(lane);
+      if (segs && lane.segs !== segs) {
+        lane.segs = segs;
+        rebake(lane);
+        saveTrack(lane);
+      } else if (lane.data.length !== frames) rebake(lane);
     }
+    // Every lane as long as the longest.
+    for (const lane of doc.lanes) if (lane.data.length !== doc.lanes[0].data.length) rebake(lane);
     clips = s.clips;
-    if (picked && !picked.lane.segs.some((g) => g.id === picked.id)) picked = null;
+    if (picked && !(doc.lanes.includes(picked.lane) && picked.lane.segs.some((g) => g.id === picked.id))) picked = null;
     rendered = null;
-    scheduleMeasure();
+    commitShadow();
+    lastChange = null;
+    effectsClosed.clear();
+    lanesChanged();
   }
 
   function apply(next) {
@@ -691,6 +873,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     if (!undoStack.length) return;
     stop();
     redoStack.push(snapshot());
+    if (redoStack.length > HISTORY) redoStack.shift();
     restore(undoStack.pop());
     selection = null;
     playhead = Math.min(playhead, timelineLength(clips));
@@ -1012,10 +1195,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       els.canvas.removeEventListener("pointermove", move);
       els.canvas.removeEventListener("pointerup", up);
       els.canvas.style.cursor = "";
-      if (lane.segs !== before.segs.get(lane)) {
-        undoStack.push(before);
-        redoStack = [];
-      }
+      if (lane.segs !== before.segs.get(lane)) remember(before);
       clipChanged(hit.i);
       if (wasPlaying && !playing) void play();
     };
@@ -1168,6 +1348,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   function fxChanged() {
     if (playing) playing.mix.set(doc.fx);
+    noteChange();
     scheduleMeasure();
     saveSoon();
   }
@@ -1179,6 +1360,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   function chainChanged() {
     const wasPlaying = Boolean(playing) || restartPending;
     stop();
+    noteChange({ merge: false });
     renderMixer();
     scheduleMeasure();
     saveSoon();
@@ -1530,8 +1712,8 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
           title.title = lane.sourceName ? `Added from ${lane.sourceName}; saved as its own file next to the take` : "Recorded in the editor; saved as its own file next to the take";
           const del = el("button", "secondary reset", "Delete track");
           del.type = "button";
-          del.title = "Removes this track and moves its file to the Recycle Bin";
-          del.addEventListener("click", () => void deleteTrack(i));
+          del.title = "Removes this track (Ctrl+Z brings it back)";
+          del.addEventListener("click", () => deleteTrack(i));
           head.append(del);
         }
 
@@ -1798,7 +1980,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
   // A new track is saved next to the take as "<take> - Track N.wav" (32-bit
   // float, mono), so it's grouped with the take from then on.
 
-  let overdub = null; // { ch, n, from, chunks, frames, firstPerf, heardPerf, rate, latency }
+  let overdub = null; // { ch, n, from, at, file, chunks, frames, firstPerf, heardPerf, rate, latency }
 
   function renderAddTrack() {
     const box = els.addTrack;
@@ -1847,20 +2029,36 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     selection = null;
     playhead = from;
     const ch = addTrackInput;
-    overdub = { ch, n: doc.nextTrack, from, chunks: [], frames: 0, firstPerf: Infinity, heardPerf: 0, rate: capture.rate(), latency: capture.inputLatency() };
+    // The track's number is taken now: it records straight into its own file, so a crash keeps it.
+    const n = doc.nextTrack++;
+    overdub = { ch, n, from, at: takeFrameAt(from), file: null, chunks: [], frames: 0, firstPerf: Infinity, heardPerf: 0, rate: capture.rate(), latency: capture.inputLatency() };
     renderAddTrack();
     const o = overdub;
+    try {
+      [o.file] = await api.startTake({ folder: doc.folder, baseName: `${doc.base} - Track ${n}`, files: [{ suffix: "", header: wavHeader(1, o.rate, 32, 0) }] });
+    } catch (err) {
+      overdub = null;
+      renderAddTrack();
+      showError(`Couldn't start recording: ${err?.message ?? err}`);
+      return;
+    }
+    // Where it's recording to, and where on the take, are saved now too.
+    saveNow();
     // The first frame captured happened when its block arrived, less the block's length (and the input's latency, below).
     await capture.start((data, arrived) => {
       const block = data[ch];
       o.chunks.push(block.slice());
       o.frames += block.length;
       o.firstPerf = Math.min(o.firstPerf, arrived - (o.frames / o.rate) * 1000);
+      // Each block goes on the end of the file, with a header over the front that counts it.
+      api.write(o.file.id, encodeFrames([block], 32), wavHeader(1, o.rate, 32, o.frames));
     });
     await play({ noLoop: true });
     if (!playing) {
       await capture.stop();
       overdub = null;
+      await api.stopTake([o.file.id]);
+      await api.trashTake(o.file.path).catch(() => {});
       renderAddTrack();
       return;
     }
@@ -1885,6 +2083,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     if (!o) return;
     stop();
     await capture.stop();
+    await api.stopTake([o.file.id]);
     overdub = null;
     try {
       const recorded = concat(o.chunks, o.frames);
@@ -1894,8 +2093,11 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       let aligned = offset >= 0 ? recorded.subarray(Math.min(offset, recorded.length)) : concat([new Float32Array(-offset), recorded], recorded.length - offset);
       if (o.rate !== doc.rate) aligned = await resample(aligned, o.rate, doc.rate);
       const { audio, offset: soundStarts } = trimSilence(aligned);
-      if (!audio.length) throw new Error("Nothing came in from the input");
-      await addTrackAt(audio, o.from + soundStarts, `Track ${o.n}`, "");
+      if (!audio.length) {
+        await api.trashTake(o.file.path).catch(() => {});
+        throw new Error("Nothing came in from the input");
+      }
+      await addTrackAt(audio, o.from + soundStarts, `Track ${o.n}`, "", null, { n: o.n, path: o.file.path });
     } catch (err) {
       showError(`Couldn't add the track: ${err?.message ?? err}`);
     }
@@ -1928,16 +2130,22 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
    * through the edits onto the take, save it as the take's next track file,
    * and add its lane. A track running past the end makes the take longer.
    */
-  async function addTrackAt(audio, at, label, sourceName, audioR = null) {
-    const n = doc.nextTrack++;
+  async function addTrackAt(audio, at, label, sourceName, audioR = null, recorded = null) {
+    // A recorded track already has its number and its file (written as it recorded).
+    const n = recorded?.n ?? doc.nextTrack++;
     const lane = makeTrackLane(
       { label: label || `Track ${n}`, loop: audio.slice(), loopR: audioR ? audioR.slice() : null, segs: [{ at: takeFrameAt(at) }], sourceName },
       doc.lanes[0].data.length,
     );
+    pushUndo();
     doc.lanes.push(lane);
-    rebake(lane);
-    lane.path = await api.writeFile(doc.folder, `${doc.base} - Track ${n}`, trackBytes(lane));
     doc.fx.push(defaultFx());
+    rebake(lane);
+    commitShadow();
+    if (recorded) {
+      lane.path = recorded.path;
+      saveTrack(lane);
+    } else lane.path = await api.writeFile(doc.folder, `${doc.base} - Track ${n}`, trackBytes(lane));
     lanesChanged();
   }
 
@@ -1967,13 +2175,16 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
     }
   }
 
-  async function deleteTrack(i) {
+  /** Take a track away. Undo brings it back; its file waits in the history folder till then. */
+  function deleteTrack(i) {
     const lane = doc.lanes[i];
     stop();
-    await api.trashTake(lane.path);
+    pushUndo();
     if (picked?.lane === lane) picked = null;
     doc.lanes.splice(i, 1);
     doc.fx.splice(i, 1);
+    holdLane(lane);
+    commitShadow();
     effectsClosed.clear();
     lanesChanged();
   }
@@ -2089,6 +2300,7 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
 
   function masterChanged() {
     if (playing) playing.mix.setMaster(doc.master);
+    noteChange();
     showLoudness();
     scheduleMeasure();
     saveSoon();
@@ -2125,6 +2337,9 @@ export function createEditor({ api, getOutputId, getVolume, getLoop, setLoop, ca
       }
     } finally {
       normalizing = false;
+      // The gain it settled on (and the limiter) is one step.
+      noteChange({ merge: false });
+      saveSoon();
       showLoudness();
     }
   }

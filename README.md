@@ -37,14 +37,24 @@ audio interface) to WAV files, and does nothing else.
 Edit on a take opens its inputs as waveforms, one lane each, on one timeline
 (a take recorded as separate files opens as one, so both stay in sync).
 
-- An edit is a project that saves itself. Cuts (with their undo history), each
-  track's segments, volume, pan, mute, solo and effects, the master gain
-  and limiter, the export choices, and where the playhead, selection and zoom
-  were are kept in `<take>.srproj` next to the take (`renderer/project.js`),
-  written a moment after each change and again when you leave the editor or
-  close the app. Edit on the take opens it as you left it. Renaming or
-  deleting the take takes its project along. The recording itself is never
-  changed.
+- An edit is a project that saves itself. Cuts, each track's segments,
+  volume, pan, mute, solo and effects, the master gain and limiter, the
+  export choices, and where the playhead, selection and zoom were are kept in
+  `<take>.srproj` next to the take (`renderer/project.js`), written a moment
+  after each change and again when you leave the editor or close the app.
+  Edit on the take opens it as you left it. Renaming or deleting the take
+  takes its project along. The recording itself is never changed.
+- Every change can be undone (Ctrl+Z, Ctrl+Y to redo), up to the last 100,
+  and the history is saved with the project, so undo still works after the
+  app is closed. That's cuts, splits, moving and deleting segments, every
+  mixer and master setting (dragging one slider is one change), effects and
+  presets, and adding, recording or deleting a track. A deleted track's file
+  waits in a `.simple-recorder-history` folder next to the takes until it's
+  brought back or drops out of the last 100 changes, then goes to the
+  Recycle Bin.
+- A track recorded in the editor is written to its file as it records, like
+  a take, so if the app or the machine stops mid-take it opens with the
+  track there, placed about where the recording started.
 - Click to place the playhead, drag to select, Shift+click to extend. Scroll to
   move along, Ctrl+scroll (or + and −) to zoom.
 - Space plays, or plays the selection. Loop (L, or the Loop button on any take)

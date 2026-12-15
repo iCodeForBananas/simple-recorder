@@ -27,6 +27,10 @@ contextBridge.exposeInMainWorld("recorder", {
     if (err) throw new Error(err);
   },
   renameProject: (folder, from, to) => ipcRenderer.invoke("project:rename", folder, from, to),
+  holdTrack: (folder, path, id) => ipcRenderer.invoke("history:hold", folder, path, id),
+  unholdTrack: (folder, id, base) => ipcRenderer.invoke("history:unhold", folder, id, base),
+  readHeld: (folder, id) => ipcRenderer.invoke("history:read", folder, id),
+  dropHeld: (folder, id) => ipcRenderer.invoke("history:drop", folder, id),
   trashProject: (folder, base) => ipcRenderer.invoke("project:trash", folder, base),
   asioList: () => ipcRenderer.invoke("asio:list"),
   asioOpen: (opts) => ipcRenderer.invoke("asio:open", opts),
