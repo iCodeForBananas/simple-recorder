@@ -450,10 +450,20 @@ export async function prepareEffects(ctx) {
   prepared.add(ctx);
 }
 
-/** A worklet effect: { input, output, set } around one AudioWorkletNode with an `amount` param. */
-function workletEffect(ctx, name) {
+/**
+ * One of the worklet's processors as a node. Always make them here: the
+ * constructor refuses buildMix's tracking view of the context, so it needs the
+ * real one, and the node has to be reported for the chain to be taken down.
+ */
+function workletNode(ctx, name) {
   const node = new AudioWorkletNode(ctx.__real ?? ctx, name, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
   ctx.__track?.(node);
+  return node;
+}
+
+/** A worklet effect: { input, output, set } around one AudioWorkletNode with an `amount` param. */
+function workletEffect(ctx, name) {
+  const node = workletNode(ctx, name);
   return { input: node, output: node, set: (a, to) => to(node.parameters.get("amount"), a) };
 }
 
@@ -877,7 +887,7 @@ function buildEffect(ctx, type) {
       return workletEffect(ctx, "fx-bitcrusher");
     case "octave":
     case "pitch": {
-      const node = new AudioWorkletNode(ctx, "fx-pitch", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2 });
+      const node = workletNode(ctx, "fx-pitch");
       const amount = node.parameters.get("amount");
       const ratio = node.parameters.get("ratio");
       return {

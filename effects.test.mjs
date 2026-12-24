@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildMix,
   EFFECTS,
   EQ_RANGE,
   PRESETS,
@@ -220,5 +221,44 @@ describe("Pitch shifting", () => {
     expect(intervalLabel(12)).toBe("+12 · octave");
     expect(intervalLabel(-19)).toBe("−19 · octave + 5th");
     expect(intervalLabel(24)).toBe("+24 · 2 octaves");
+  });
+});
+
+describe("buildMix", () => {
+  // Playback and export both hand effects a tracking view of the context, and
+  // the real AudioWorkletNode refuses anything but the context itself.
+  const fakeNode = () =>
+    new Proxy({}, { get: (_, prop) => (prop === "connect" ? (to) => to : prop === "parameters" ? { get: () => param() } : prop === "disconnect" || prop === "stop" || prop === "start" ? () => {} : param()), set: () => true });
+  const param = () => ({ value: 0, setTargetAtTime() {}, setValueAtTime() {} });
+
+  it.each(Object.keys(EFFECTS))("builds %s on the real context, and takes it down", (type) => {
+    const created = [];
+    const real = new Proxy(
+      { currentTime: 0, sampleRate: 8000 },
+      { get: (t, prop) => (prop in t ? t[prop] : prop === "createBuffer" ? (c, n) => ({ getChannelData: () => new Float32Array(n), copyToChannel() {} }) : typeof prop === "string" && prop.startsWith("create") ? fakeNode : undefined) },
+    );
+    const before = globalThis.AudioWorkletNode;
+    globalThis.AudioWorkletNode = class {
+      constructor(ctx) {
+        if (ctx !== real) throw new TypeError("parameter 1 is not of type 'BaseAudioContext'");
+        this.parameters = { get: param };
+        this.gone = false;
+        created.push(this);
+      }
+      connect(to) {
+        return to;
+      }
+      disconnect() {
+        this.gone = true;
+      }
+    };
+    try {
+      const mix = buildMix(real, [{}], [withEffect(defaultFx(), type)], fakeNode(), { full: true });
+      mix.dispose();
+      expect(created.every((n) => n.gone)).toBe(true);
+      if (["octave", "pitch", "gate", "deesser", "bitcrusher"].includes(type)) expect(created).toHaveLength(1);
+    } finally {
+      globalThis.AudioWorkletNode = before;
+    }
   });
 });
