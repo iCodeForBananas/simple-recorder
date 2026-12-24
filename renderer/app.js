@@ -735,6 +735,8 @@ function takeItem(take) {
     try {
       const names = renamedFiles(take, next);
       for (let i = 0; i < files.length; i++) await api.renameTake(files[i].path, names[i]);
+      // Its project (the edit) goes with it.
+      await api.renameProject(settings.folder, take.base, next);
     } catch (err) {
       showError(`Couldn't rename: ${err?.message ?? err}`);
     }
@@ -757,6 +759,7 @@ function takeItem(take) {
   const del = button("Delete", "danger", async () => {
     stopTakePlayback();
     for (const f of files) await api.trashTake(f.path);
+    await api.trashProject(settings.folder, take.base);
     await refreshTakes();
   });
   del.disabled = busy;

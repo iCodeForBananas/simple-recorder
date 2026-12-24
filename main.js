@@ -340,6 +340,89 @@ app.whenReady().then(() => {
     fs.writeFileSync(filePath, bytes);
   });
 
+  // A take's project: what the editor did to it, as "<take>.srproj" next to
+  // the take. Written to one side and moved into place, so a crash mid-save
+  // leaves the last good one.
+  const projectPath = (folder, base) => path.join(folder, `${path.basename(String(base))}.srproj`);
+  const writeProject = (folder, base, text) => {
+    const target = projectPath(folder, base);
+    const tmp = `${target}.tmp`;
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, target);
+  };
+  ipcMain.handle("project:read", (_e, folder, base) => {
+    try {
+      return fs.readFileSync(projectPath(folder, base), "utf8");
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle("project:write", (_e, folder, base, text) => writeProject(folder, base, text));
+  ipcMain.on("project:write-sync", (e, folder, base, text) => {
+    try {
+      writeProject(folder, base, text);
+      e.returnValue = "";
+    } catch (err) {
+      e.returnValue = String(err?.message ?? err);
+    }
+  });
+  ipcMain.handle("project:rename", (_e, folder, from, to) => {
+    const source = projectPath(folder, from);
+    if (fs.existsSync(source)) fs.renameSync(source, projectPath(folder, to));
+  });
+  ipcMain.handle("project:trash", async (_e, folder, base) => {
+    const file = projectPath(folder, base);
+    if (!fs.existsSync(file)) return;
+    // The tracks its history was keeping go with it.
+    let ids = [];
+    try {
+      ids = heldIdsOf(fs.readFileSync(file, "utf8"));
+    } catch {
+      // Unreadable: just the project.
+    }
+    for (const id of ids) {
+      const held = heldPath(folder, id);
+      if (fs.existsSync(held)) await shell.trashItem(held);
+    }
+    await shell.trashItem(file);
+  });
+
+  // The history folder: a track taken away by a change that can still be
+  // undone (deleted, or added and then undone) waits here, out of the takes
+  // list, until it's put back or drops out of the history (then it goes to
+  // the Recycle Bin).
+  const HELD_ID = /^[a-z0-9-]{4,64}$/i;
+  const heldIdsOf = (text) => {
+    const p = JSON.parse(text);
+    const ids = new Set();
+    for (const st of [...(Array.isArray(p?.undo) ? p.undo : []), ...(Array.isArray(p?.redo) ? p.redo : [])])
+      for (const t of Array.isArray(st?.tracks) ? st.tracks : []) if (typeof t?.held === "string" && HELD_ID.test(t.held)) ids.add(t.held);
+    return [...ids];
+  };
+  const heldPath = (folder, id) => {
+    if (!HELD_ID.test(String(id))) throw new Error("Not a history id");
+    return path.join(folder, ".simple-recorder-history", `${id}.wav`);
+  };
+  const isTrackFile = (file) => / - Track \d+\.wav$/i.test(path.basename(file));
+  ipcMain.handle("history:hold", (_e, folder, file, id) => {
+    if (!isTrackFile(file) || path.resolve(path.dirname(file)) !== path.resolve(folder)) throw new Error("Not an added track");
+    const target = heldPath(folder, id);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.renameSync(file, target);
+  });
+  ipcMain.handle("history:unhold", (_e, folder, id, base) => {
+    const target = uniquePath(folder, path.basename(String(base)));
+    if (!isTrackFile(target)) throw new Error("Not an added track");
+    fs.renameSync(heldPath(folder, id), target);
+    return target;
+  });
+  ipcMain.handle("history:read", (_e, folder, id) => fs.readFileSync(heldPath(folder, id)));
+  ipcMain.handle("history:drop", async (_e, folder, id) => {
+    const file = heldPath(folder, id);
+    if (fs.existsSync(file)) await shell.trashItem(file);
+  });
+
   // MP3: a recorded take converted after it stops, or an export.
   ipcMain.handle("mp3:write", async (_e, { folder, base, channels, rate, kbps = 320 }) => {
     const bytes = await encodeMp3({ channels, rate, kbps });
